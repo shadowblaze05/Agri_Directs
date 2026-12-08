@@ -57,6 +57,10 @@ class User(Model):
         String(20),
         nullable=True
     )
+    xendit_seller_account_id = Column(
+        String(128),
+        nullable=True,
+    )
 
     # Profile
     profile_picture = Column(

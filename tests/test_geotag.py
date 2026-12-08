@@ -730,8 +730,80 @@ def test_profile_editor_uses_camera_capture_without_file_picker(client, monkeypa
     assert b"cameraRequestTimedOut" in response.data
     assert b"await cameraPreview.play()" in response.data
     assert b"Location" in response.data
+    assert b"Set up sandbox seller payments" in response.data
+    assert b"Do not enter a Business ID or API key here." in response.data
     assert b"GPS-derived place" not in response.data
     assert b'type="file"' not in response.data
+
+
+def test_seller_cannot_save_a_xendit_account_id_from_profile(monkeypatch):
+    profile = {
+        "username": "farmer",
+        "first_name": "Farm",
+        "last_name": "Owner",
+        "email": "farmer@example.com",
+        "phone_number": None,
+        "xendit_seller_account_id": None,
+        "bio": None,
+        "role": "seller",
+        "profile_picture": "profile.jpg",
+        "profile_photo_captured_at": "2026-11-20T12:00:00+00:00",
+        "profile_photo_scan_verified_at": "2026-11-20T12:01:00+00:00",
+    }
+    updates = []
+
+    class FakeCursor:
+        query = ""
+
+        def execute(self, query, params=()):
+            self.query = query
+            if query.startswith("UPDATE users SET first_name="):
+                updates.append((query, params))
+            return self
+
+        def fetchone(self):
+            if "FROM users WHERE username=?" in self.query:
+                return profile
+            return None
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def commit(self):
+            return None
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(profile_routes, "get_db", FakeConnection)
+    monkeypatch.setattr(
+        app_module,
+        "get_active_user_role",
+        lambda username: "seller" if username == "farmer" else None,
+    )
+    with app_module.app.test_client() as client:
+        with client.session_transaction() as browser_session:
+            browser_session["user"] = "farmer"
+            browser_session["role"] = "seller"
+
+        response = client.post(
+            "/profile/update",
+            data={
+                "first_name": "Farm",
+                "last_name": "Owner",
+                "email": "farmer@example.com",
+                "phone_number": "",
+                "xendit_seller_account_id": "acct_test_seller123",
+                "bio": "",
+                "role": "seller",
+            },
+        )
+
+    assert response.status_code == 302
+    assert len(updates) == 1
+    assert "xendit_seller_account_id" not in updates[0][0]
+    assert "acct_test_seller123" not in updates[0][1]
 
 
 def test_marketplace_seller_link_opens_contact_profile(client, monkeypatch):
@@ -890,8 +962,14 @@ def test_listing_capture_stores_photo_and_proximity_without_verification(
         listing_update = None
 
         def execute(self, query, params=()):
-            if query.startswith("SELECT id, commodity_name FROM commodities"):
-                self.result = {"id": 1, "commodity_name": "Rice"}
+            if "SELECT setting_value FROM app_settings" in query:
+                self.result = {"setting_value": "platform"}
+            elif query.startswith("SELECT id, commodity_name"):
+                self.result = {
+                    "id": 1,
+                    "commodity_name": "Rice",
+                    "default_price_unit": "kg",
+                }
             elif "FROM commodity_pricing" in query:
                 self.result = None
             elif query.startswith("SELECT id, location, location_latitude"):
@@ -1055,7 +1133,9 @@ def test_listing_edit_keeps_replacement_thumbnail_unverified(client, monkeypatch
 def test_listing_form_uses_camera_for_thumbnail_and_upload_for_gallery(client, monkeypatch):
     class FakeCursor:
         def execute(self, query, _params=()):
-            if "FROM inventory i JOIN commodities c" in query:
+            if "SELECT setting_value FROM app_settings" in query:
+                self.result = {"setting_value": "platform"}
+            elif "FROM inventory i JOIN commodities c" in query:
                 self.result = []
             elif "FROM commodities c LEFT JOIN commodity_pricing cp" in query:
                 self.result = []

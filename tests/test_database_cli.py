@@ -32,9 +32,20 @@ def test_init_db_cli_bootstraps_the_configured_initial_admin(tmp_path):
             "SELECT setting_value FROM app_settings "
             "WHERE setting_key = 'online_payments_enabled'"
         ).fetchone()
+        marketplace_payment_route = connection.cursor().execute(
+            "SELECT setting_value FROM app_settings "
+            "WHERE setting_key = 'marketplace_payment_route'"
+        ).fetchone()
+        seller_payment_account = connection.cursor().execute(
+            "SELECT xendit_seller_account_id FROM users "
+            "WHERE username = ?",
+            ("launch-admin",),
+        ).fetchone()
         connection.close()
 
     assert user["username"] == "launch-admin"
     assert user["role"] == "admin"
     assert check_password_hash(user["password"], "StrongGarden9")
     assert online_payment_setting["setting_value"] == "1"
+    assert marketplace_payment_route["setting_value"] == "seller_direct"
+    assert seller_payment_account["xendit_seller_account_id"] is None

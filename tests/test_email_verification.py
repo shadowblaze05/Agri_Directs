@@ -63,6 +63,7 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
             "email": "verifyfarmer@example.test",
             "password": "VerifyFarmer7",
             "confirm_password": "VerifyFarmer7",
+            "role": "seller",
         })
         assert response.status_code == 302
         assert response.headers["Location"].endswith("/verify-email")
@@ -77,7 +78,7 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
 
         with application.app_context():
             record = db.session.execute(text(
-                "SELECT id, is_verified, is_active FROM users WHERE username='verifyfarmer'"
+                "SELECT id, role, is_verified, is_active FROM users WHERE username='verifyfarmer'"
             )).one()
             token = db.session.execute(text(
                 "SELECT token, attempt_count, used_at FROM password_reset_tokens "
@@ -85,6 +86,7 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
             ), {"user_id": record.id}).one()
             assert record.is_verified in (False, 0)
             assert record.is_active in (False, 0)
+            assert record.role == "seller"
             assert token.token == auth_routes._email_verification_digest(code, record.id)
             assert token.attempt_count == 0
             assert token.used_at is None
@@ -139,6 +141,57 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
         })
         assert response.status_code == 302
         assert response.headers["Location"].endswith("/home")
+
+
+def test_registration_persists_selected_buyer_or_seller_role(tmp_path):
+    application = app_module.create_app({
+        "APP_ENV": "testing",
+        "TESTING": True,
+        "SECRET_KEY": "role-registration-test-secret",
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{(tmp_path / 'role-registration.sqlite').as_posix()}",
+        "MAIL_SUPPRESS_SEND": True,
+    })
+    with application.app_context():
+        init_db()
+
+    with application.test_client() as client:
+        for username, role in (("buyer_signup", "buyer"), ("seller_signup", "seller")):
+            response = client.post("/register", data={
+                "username": username,
+                "first_name": username,
+                "last_name": "User",
+                "email": f"{username}@example.test",
+                "password": "AgriRole7!",
+                "confirm_password": "AgriRole7!",
+                "role": role,
+            })
+            assert response.status_code == 302
+            assert response.headers["Location"].endswith("/verify-email")
+
+        invalid_role = client.post("/register", data={
+            "username": "invalid_role",
+            "first_name": "Invalid",
+            "last_name": "Role",
+            "email": "invalid_role@example.test",
+            "password": "AgriRole7!",
+            "confirm_password": "AgriRole7!",
+            "role": "admin",
+        })
+        assert invalid_role.status_code == 200
+
+    with application.app_context():
+        roles = db.session.execute(text(
+            "SELECT username, role FROM users "
+            "WHERE username IN ('buyer_signup', 'seller_signup') "
+            "ORDER BY username"
+        )).all()
+        assert [(row.username, row.role) for row in roles] == [
+            ("buyer_signup", "buyer"),
+            ("seller_signup", "seller"),
+        ]
+        assert db.session.execute(text(
+            "SELECT COUNT(*) FROM users WHERE username='invalid_role'"
+        )).scalar_one() == 0
 
 
 def test_registering_again_resends_code_for_existing_pending_account(tmp_path, monkeypatch):

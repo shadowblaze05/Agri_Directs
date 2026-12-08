@@ -15,9 +15,17 @@ from ..services.geotag_service import (
     verify_crop_location,
 )
 from ..services.crop_pricing import price_bounds, seller_price_error
+from ..services.seller_finance_service import decrypt_payout_details
 from ..services.upload_service import save_sanitized_public_image
 from ..services.auth_service import get_active_user_role
-from ..services.xendit_service import XenditError, create_payment_session, verify_callback_token
+from ..services.xendit_service import (
+    XenditError,
+    cancel_payment_request,
+    create_payment_request,
+    create_payment_session,
+    get_payment_request,
+    verify_callback_token,
+)
 
 globals().update({key: value for key, value in core.__dict__.items() if not key.startswith("__")})
 
@@ -25,6 +33,29 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'webp'}
 MAX_IMAGES = 5
 MAX_LISTING_PHOTO_DISTANCE_METERS = 10_000
 MARKETPLACE_IMAGE_FORMATS = {'png': 'PNG', 'jpg': 'JPEG', 'jpeg': 'JPEG', 'gif': 'GIF', 'webp': 'WEBP'}
+_PLATFORM_ACCOUNT_MARKER = "platform"
+
+
+def _demo_payments_enabled():
+    return current_app.config.get("PAYMENT_PROVIDER_MODE", "xendit") == "demo"
+
+
+def _marketplace_payment_route(cur=None):
+    owns_connection = cur is None
+    conn = get_db() if owns_connection else None
+    cursor = conn.cursor() if owns_connection else cur
+    try:
+        row = cursor.execute(
+            """SELECT setting_value FROM app_settings
+               WHERE setting_key = 'marketplace_payment_route'"""
+        ).fetchone()
+        route = row["setting_value"] if row else "seller_direct"
+        if route == "platform_demo":
+            route = "platform"
+        return route if route in {"seller_direct", "platform"} else "invalid"
+    finally:
+        if owns_connection:
+            conn.close()
 
 
 def _seller_access_denied(json_response=False):
@@ -39,6 +70,47 @@ def _seller_access_denied(json_response=False):
         flash("Only Sellers can manage marketplace listings.", "warning")
         return redirect("/marketplace")
     return None
+
+
+def _seller_xendit_setup_complete(username):
+    conn = get_db()
+    try:
+        profile = conn.cursor().execute(
+            """SELECT u.xendit_seller_account_id, f.account_status,
+                      f.account_mode, f.payout_details_ciphertext
+               FROM users u
+               LEFT JOIN xendit_seller_finance f ON f.user_id = u.id
+               WHERE u.username = ?""",
+            (username,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if (
+        not profile
+        or not profile["xendit_seller_account_id"]
+        or profile["account_status"] != "LIVE"
+        or profile["account_mode"] != "test"
+        or not profile["payout_details_ciphertext"]
+    ):
+        return False
+
+    try:
+        payout_details = decrypt_payout_details(
+            profile["payout_details_ciphertext"]
+        )
+    except RuntimeError as error:
+        logger.error(
+            "Unable to verify Xendit payout setup for seller %s: %s",
+            username,
+            error,
+        )
+        return False
+
+    return bool(
+        payout_details.get("gcash_number")
+        and payout_details.get("personal_mobile_number")
+    )
 
 
 class ListingThumbnailOutOfRange(ValueError):
@@ -342,6 +414,17 @@ def add_marketplace_listing():
     access_denied = _seller_access_denied()
     if access_denied:
         return access_denied
+    if (
+        not _demo_payments_enabled()
+        and _marketplace_payment_route() == "seller_direct"
+        and session.get("role") != "admin"
+        and not _seller_xendit_setup_complete(session["user"])
+    ):
+        flash(
+            "Set up your Test Mode Xendit seller account and GCash payout wallet before listing commodities.",
+            "warning",
+        )
+        return redirect(url_for("seller_payment_onboarding"))
 
     if request.method == "POST":
         commodity_id = request.form.get("commodity_id") or request.form.get("crop_id")
@@ -715,8 +798,13 @@ def _reserve_marketplace_items(
     total = Decimal("0.00")
     xendit_items = []
     order_ids = []
-    initial_order_status = "awaiting_payment" if payment_method == "xendit" else "to_pay"
-    xendit_reference_id = reference_id if payment_method == "xendit" else None
+    online_methods = {
+        "xendit", "xendit_platform", "demo_seller", "demo_platform"
+    }
+    initial_order_status = (
+        "awaiting_payment" if payment_method in online_methods else "to_pay"
+    )
+    xendit_reference_id = reference_id if payment_method in online_methods else None
 
     for requested_item in items:
         try:
@@ -851,8 +939,14 @@ def _reserve_marketplace_items(
 
         xendit_items.append({
             "reference_id": f"listing_{listing_id}",
-            "name": listing["commodity_name"][:255],
-            "description": (listing["description"] or listing["commodity_name"])[:255],
+            "name": (
+                f"{listing['commodity_name'][:190]} - Seller: "
+                f"{listing['username']}"
+            )[:255],
+            "description": (
+                f"Seller: {listing['username']}. "
+                f"{listing['description'] or listing['commodity_name']}"
+            )[:255],
             "type": "PHYSICAL_PRODUCT",
             "category": "Agricultural products",
             "net_unit_amount": float(unit_price),
@@ -994,7 +1088,7 @@ def _record_xendit_payment_event(reference_id, event_name, result, data=None, or
     if amount is not None and not isinstance(amount, (str, int, float)):
         amount = None
 
-    session_id = data.get("payment_session_id")
+    session_id = data.get("payment_session_id") or data.get("payment_request_id")
     currency = data.get("currency")
     conn = get_db()
     try:
@@ -1113,103 +1207,938 @@ def _process_xendit_payment_event(event_name, reference_id, data):
     return "paid"
 
 
-def _start_xendit_checkout(items, buyer_username, buyer_id, address, cart_ids=None):
-    secret_key = current_app.config.get("XENDIT_SECRET_KEY")
-    if not secret_key:
-        return None, ("Xendit payments are not configured on the server.", 503)
+def _start_demo_checkout(
+    items, buyer_username, buyer_id, address, payment_route, cart_ids=None
+):
+    listing_ids = [item["listing_id"] for item in items]
+    placeholders = ", ".join("?" for _ in listing_ids)
+    conn = get_db()
+    try:
+        rows = conn.cursor().execute(
+            """SELECT id, user_id FROM marketplace
+               WHERE id IN (""" + placeholders + ")",
+            tuple(listing_ids),
+        ).fetchall()
+        commission_row = conn.cursor().execute(
+            """SELECT setting_value FROM app_settings
+               WHERE setting_key = 'xendit_commission_percent'"""
+        ).fetchone()
+    finally:
+        conn.close()
 
-    reference_id = f"agri-{uuid.uuid4().hex}"
+    listing_sellers = {row["id"]: row["user_id"] for row in rows}
+    if len(listing_sellers) != len(set(listing_ids)):
+        return None, ("A marketplace listing could not be matched to checkout.", 409)
+
+    try:
+        commission_rate = (
+            Decimal(commission_row["setting_value"] if commission_row else "0")
+            .quantize(_PHP_CENT, rounding=ROUND_HALF_UP)
+            if payment_route == "seller_direct"
+            else Decimal("0.00")
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        logger.error("The saved demo commission percentage is invalid")
+        return None, ("Marketplace commission is not configured correctly.", 503)
+    if commission_rate < 0 or commission_rate > 100:
+        return None, ("Marketplace commission must be between 0 and 100 percent.", 503)
+
+    grouped_items = {}
+    for item in items:
+        seller_user_id = listing_sellers[item["listing_id"]]
+        grouped_items.setdefault(seller_user_id, []).append(item)
+
+    batch_reference_id = f"demo-batch-{uuid.uuid4().hex}"
+    groups = []
+    payment_method = "demo_platform" if payment_route == "platform" else "demo_seller"
+    try:
+        for seller_user_id, seller_items in grouped_items.items():
+            reference_id = f"demo-{uuid.uuid4().hex}"
+            payment_request_id = f"demo-payment-{uuid.uuid4().hex}"
+            conn = get_db()
+            try:
+                cur = conn.cursor()
+                total, _items, order_ids = _reserve_marketplace_items(
+                    cur,
+                    seller_items,
+                    buyer_username,
+                    buyer_id,
+                    address,
+                    payment_method,
+                    reference_id,
+                )
+                amount_minor = int(
+                    (total * Decimal("100")).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                )
+                commission_minor = (
+                    int(
+                        (
+                            Decimal(amount_minor)
+                            * commission_rate
+                            / Decimal("100")
+                        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    )
+                    if payment_route == "seller_direct"
+                    else 0
+                )
+                timestamp = datetime.now(timezone.utc).isoformat()
+                checkout_url = url_for(
+                    "marketplace_demo_checkout",
+                    batch_reference_id=batch_reference_id,
+                )
+                seller_account_id = (
+                    "demo-platform"
+                    if payment_route == "platform"
+                    else f"demo-seller-{seller_user_id}"
+                )
+                cur.execute(
+                    """INSERT INTO xendit_marketplace_payment_groups(
+                           reference_id, batch_reference_id, seller_user_id,
+                           seller_account_id, order_ids, amount_minor,
+                           commission_rate, commission_amount_minor,
+                           split_rule_id, payment_request_id, checkout_url,
+                           payment_status, split_status, created_at, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                                 'DEMO_PENDING', ?, ?, ?)""",
+                    (
+                        reference_id,
+                        batch_reference_id,
+                        seller_user_id,
+                        seller_account_id,
+                        ",".join(str(int(order_id)) for order_id in order_ids),
+                        amount_minor,
+                        f"{commission_rate:.2f}",
+                        commission_minor,
+                        "demo-platform-commission"
+                        if commission_minor
+                        else None,
+                        payment_request_id,
+                        checkout_url,
+                        "DEMO_PENDING"
+                        if payment_route == "seller_direct"
+                        else "PLATFORM_PENDING",
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                cur.execute(
+                    """UPDATE marketplace
+                       SET xendit_session_id = ?, xendit_checkout_url = ?
+                       WHERE xendit_reference_id = ?
+                         AND order_status = 'awaiting_payment'""",
+                    (payment_request_id, checkout_url, reference_id),
+                )
+                conn.commit()
+            except MarketplaceStockConflict as error:
+                for group in groups:
+                    _set_demo_payment_group_status(
+                        group["reference_id"], "DEMO_CANCELLED"
+                    )
+                    _release_xendit_reservation(group["reference_id"])
+                return None, (str(error), 409)
+            finally:
+                conn.close()
+            groups.append({"reference_id": reference_id})
+    except Exception:
+        for group in groups:
+            _set_demo_payment_group_status(
+                group["reference_id"], "DEMO_CANCELLED"
+            )
+            _release_xendit_reservation(group["reference_id"])
+        raise
+
+    conn = get_db()
+    try:
+        if cart_ids:
+            cart_placeholders = ", ".join("?" for _ in cart_ids)
+            query = (
+                "DELETE FROM cart WHERE user_id = ? AND id IN ("
+                + cart_placeholders
+                + ")"
+            )
+            conn.cursor().execute(query, tuple([buyer_id] + list(cart_ids)))
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "status": "success",
+        "redirect_url": url_for(
+            "marketplace_demo_checkout",
+            batch_reference_id=batch_reference_id,
+        ),
+    }, None
+
+
+def _start_xendit_checkout(items, buyer_username, buyer_id, address, cart_ids=None):
+    payment_route = _marketplace_payment_route()
+    if payment_route == "invalid":
+        return None, ("Marketplace payment flow is not configured correctly.", 503)
+    if _demo_payments_enabled():
+        return _start_demo_checkout(
+            items, buyer_username, buyer_id, address, payment_route, cart_ids
+        )
+    platform_route = payment_route == "platform"
+    secret_key = current_app.config.get("XENDIT_SECRET_KEY")
+    if not isinstance(secret_key, str) or not secret_key.startswith("xnd_development_"):
+        return None, (
+            "Online payments require a server-side Xendit Test Mode key.",
+            503,
+        )
+    master_account_id = current_app.config.get("XENDIT_MASTER_ACCOUNT_ID")
+    if not isinstance(master_account_id, str) or not master_account_id.strip():
+        master_account_id = None
+
+    listing_ids = [item["listing_id"] for item in items]
+    placeholders = ", ".join("?" for _ in listing_ids)
     conn = get_db()
     cur = conn.cursor()
-    try:
-        total, xendit_items, _order_ids = _reserve_marketplace_items(
-            cur, items, buyer_username, buyer_id, address, "xendit", reference_id
-        )
-    except MarketplaceStockConflict as error:
-        conn.close()
-        return None, (str(error), 409)
-
-    conn.commit()
+    if platform_route:
+        seller_rows = cur.execute(
+            """SELECT m.id AS listing_id, m.user_id AS seller_user_id
+               FROM marketplace m
+               WHERE m.id IN (""" + placeholders + ")",
+            tuple(listing_ids),
+        ).fetchall()
+    else:
+        seller_rows = cur.execute(
+            """SELECT m.id AS listing_id, m.user_id AS seller_user_id,
+                      u.xendit_seller_account_id, f.account_status, f.account_mode
+               FROM marketplace m
+               JOIN users u ON u.id = m.user_id
+               LEFT JOIN xendit_seller_finance f ON f.user_id = m.user_id
+               WHERE m.id IN (""" + placeholders + ")",
+            tuple(listing_ids),
+        ).fetchall()
+    commission_percent = cur.execute(
+        """SELECT setting_value FROM app_settings
+           WHERE setting_key = 'xendit_commission_percent'"""
+    ).fetchone()
+    split_rule = (
+        cur.execute(
+            """SELECT setting_value FROM app_settings
+               WHERE setting_key = 'xendit_split_rule_id'"""
+        ).fetchone()
+        if not platform_route
+        else None
+    )
     conn.close()
+
+    sellers = {row["seller_user_id"]: row for row in seller_rows}
+    listing_sellers = {
+        row["listing_id"]: row["seller_user_id"] for row in seller_rows
+    }
+    if not sellers:
+        return None, ("A seller could not be matched to the cart.", 409)
+    if not platform_route and any(
+            not row["xendit_seller_account_id"]
+            or row["account_status"] != "LIVE"
+            or row["account_mode"] != "test"
+            for row in sellers.values()
+    ):
+        return None, (
+            "Every seller in a seller-direct checkout must finish sandbox "
+            "seller onboarding first.",
+            409,
+        )
+
+    if platform_route:
+        commission_rate = Decimal("0.00")
+    else:
+        try:
+            commission_rate = Decimal(
+                commission_percent["setting_value"] if commission_percent else "0"
+            ).quantize(_PHP_CENT, rounding=ROUND_HALF_UP)
+        except (InvalidOperation, TypeError, ValueError):
+            logger.error("The saved Xendit commission percentage is invalid")
+            return None, ("Marketplace commission is not configured correctly.", 503)
+    split_rule_id = split_rule["setting_value"] if split_rule else None
+    if not platform_route and commission_rate > 0 and (
+        not split_rule_id
+        or not current_app.config.get("XENDIT_MASTER_ACCOUNT_ID")
+    ):
+        return None, (
+            "The marketplace commission split is not configured. Contact an administrator.",
+            503,
+        )
+
+    grouped_items = {}
+    for item in items:
+        seller_user_id = listing_sellers.get(item["listing_id"])
+        if seller_user_id not in sellers:
+            return None, ("A seller could not be matched to a cart item.", 409)
+        grouped_items.setdefault(seller_user_id, []).append(item)
+
+    batch_reference_id = f"agri-batch-{uuid.uuid4().hex}"
+    groups = []
+    payment_method = "xendit_platform" if platform_route else "xendit"
+    try:
+        for seller_user_id, seller_items in grouped_items.items():
+            seller = sellers[seller_user_id]
+            reference_id = (
+                f"agri-platform-{uuid.uuid4().hex}"
+                if platform_route
+                else f"agri-{uuid.uuid4().hex}"
+            )
+            conn = get_db()
+            cur = conn.cursor()
+            try:
+                total, _xendit_items, order_ids = _reserve_marketplace_items(
+                    cur,
+                    seller_items,
+                    buyer_username,
+                    buyer_id,
+                    address,
+                    payment_method,
+                    reference_id,
+                )
+                amount_minor = int(
+                    (total * Decimal("100")).quantize(
+                        Decimal("1"), rounding=ROUND_HALF_UP
+                    )
+                )
+                commission_minor = (
+                    0
+                    if platform_route
+                    else int(
+                        (
+                            Decimal(amount_minor)
+                            * commission_rate
+                            / Decimal("100")
+                        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                    )
+                )
+                effective_split_rule_id = (
+                    split_rule_id
+                    if commission_minor > 0 and not platform_route
+                    else None
+                )
+                timestamp = datetime.now(timezone.utc).isoformat()
+                seller_account_id = (
+                    master_account_id or _PLATFORM_ACCOUNT_MARKER
+                    if platform_route
+                    else seller["xendit_seller_account_id"]
+                )
+                split_status = (
+                    "PLATFORM_PENDING_SETTLEMENT"
+                    if platform_route
+                    else "PENDING"
+                    if effective_split_rule_id
+                    else "NOT_REQUIRED"
+                )
+                cur.execute(
+                    """INSERT INTO xendit_marketplace_payment_groups(
+                           reference_id, batch_reference_id, seller_user_id,
+                           seller_account_id, order_ids, amount_minor,
+                           commission_rate, commission_amount_minor,
+                           split_rule_id, payment_status, split_status,
+                           created_at, updated_at
+                       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?)""",
+                    (
+                        reference_id,
+                        batch_reference_id,
+                        seller_user_id,
+                        seller_account_id,
+                        ",".join(str(int(order_id)) for order_id in order_ids),
+                        amount_minor,
+                        f"{commission_rate:.2f}",
+                        commission_minor,
+                        effective_split_rule_id,
+                        split_status,
+                        timestamp,
+                        timestamp,
+                    ),
+                )
+                conn.commit()
+            except MarketplaceStockConflict as error:
+                for group in groups:
+                    _release_xendit_reservation(group["reference_id"])
+                return None, (str(error), 409)
+            finally:
+                conn.close()
+            groups.append(
+                {
+                    "reference_id": reference_id,
+                    "seller_user_id": seller_user_id,
+                    "seller_account_id": seller_account_id,
+                    "is_platform_route": platform_route,
+                    "amount": total,
+                    "amount_minor": amount_minor,
+                    "commission_minor": commission_minor,
+                    "split_rule_id": effective_split_rule_id,
+                    "order_ids": order_ids,
+                }
+            )
+    except Exception:
+        for group in groups:
+            _release_xendit_reservation(group["reference_id"])
+        raise
 
     base_url = current_app.config["APP_BASE_URL"].rstrip("/")
     purchases_url = f"{base_url}{url_for('my_marketplace_purchases')}"
-    payload = {
-        "reference_id": reference_id,
-        "session_type": "PAY",
-        "mode": "PAYMENT_LINK",
-        "amount": float(total),
-        "currency": current_app.config["XENDIT_CURRENCY"],
-        "country": current_app.config["XENDIT_COUNTRY"],
-        "items": xendit_items,
-        "description": "Agri-Direct marketplace order",
-        "success_return_url": purchases_url,
-        "cancel_return_url": purchases_url,
-    }
-
-    _record_xendit_payment_event(
-        reference_id,
-        "checkout.started",
-        "started",
-        {"amount": str(total), "currency": current_app.config["XENDIT_CURRENCY"]},
-        _order_ids,
-    )
+    completed_groups = []
     try:
-        payment_session = create_payment_session(secret_key, payload)
+        for group in groups:
+            payload = {
+                "reference_id": group["reference_id"],
+                "type": "PAY",
+                "country": current_app.config["XENDIT_COUNTRY"],
+                "currency": current_app.config["XENDIT_CURRENCY"],
+                "request_amount": float(group["amount"]),
+                "capture_method": "AUTOMATIC",
+                "channel_code": "GCASH",
+                "channel_properties": {
+                    "success_return_url": purchases_url,
+                    "failure_return_url": purchases_url,
+                },
+                "description": (
+                    "Agri-Direct platform Test Mode order"
+                    if group["is_platform_route"]
+                    else "Agri-Direct seller-direct Test Mode order"
+                ),
+                "metadata": {
+                    "seller_user_id": str(group["seller_user_id"]),
+                    "order_ids": ",".join(
+                        str(order_id) for order_id in group["order_ids"]
+                    ),
+                },
+            }
+            request_result, checkout_url = create_payment_request(
+                secret_key,
+                payload,
+                None
+                if group["is_platform_route"]
+                else group["seller_account_id"],
+                group["split_rule_id"],
+            )
+            payment_request_id = request_result["payment_request_id"]
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute(
+                """UPDATE xendit_marketplace_payment_groups
+                   SET payment_request_id = ?, checkout_url = ?, updated_at = ?
+                   WHERE reference_id = ? AND payment_status = 'PENDING'""",
+                (
+                    payment_request_id,
+                    checkout_url,
+                    datetime.now(timezone.utc).isoformat(),
+                    group["reference_id"],
+                ),
+            )
+            cur.execute(
+                """UPDATE marketplace SET xendit_session_id = ?,
+                          xendit_checkout_url = ?
+                   WHERE xendit_reference_id = ?
+                     AND order_status = 'awaiting_payment'""",
+                (payment_request_id, checkout_url, group["reference_id"]),
+            )
+            conn.commit()
+            conn.close()
+            group["payment_request_id"] = payment_request_id
+            group["checkout_url"] = checkout_url
+            completed_groups.append(group)
+            _record_xendit_payment_event(
+                group["reference_id"],
+                "checkout.created",
+                "created",
+                {
+                    "payment_request_id": payment_request_id,
+                    "amount": str(group["amount"]),
+                    "currency": current_app.config["XENDIT_CURRENCY"],
+                },
+                group["order_ids"],
+            )
     except XenditError as error:
-        logger.error("Xendit checkout creation failed: %s", error)
-        _release_xendit_reservation(reference_id)
+        logger.error("Xendit seller checkout creation failed: %s", error)
+        unresolved = False
+        completed_by_reference = {
+            group["reference_id"]: group for group in completed_groups
+        }
+        for group in groups:
+            if group["reference_id"] in completed_by_reference:
+                try:
+                    cancel_payment_request(
+                        secret_key,
+                        group["payment_request_id"],
+                        None
+                        if group["is_platform_route"]
+                        else group["seller_account_id"],
+                    )
+                except XenditError:
+                    unresolved = True
+                    _set_marketplace_payment_group_status(
+                        group["reference_id"], "REQUIRES_RECONCILIATION"
+                    )
+                    continue
+            elif error.uncertain and group is groups[len(completed_groups)]:
+                unresolved = True
+                _set_marketplace_payment_group_status(
+                    group["reference_id"], "REQUIRES_RECONCILIATION"
+                )
+                continue
+            _set_marketplace_payment_group_status(group["reference_id"], "FAILED")
+            _release_xendit_reservation(group["reference_id"])
         _record_xendit_payment_event(
-            reference_id,
+            groups[len(completed_groups)]["reference_id"],
             "checkout.failed",
-            "failed",
-            {"amount": str(total), "currency": current_app.config["XENDIT_CURRENCY"]},
-            _order_ids,
+            "reconciliation_required" if unresolved else "failed",
+            {"currency": current_app.config["XENDIT_CURRENCY"]},
         )
-        return None, ("Unable to start checkout with Xendit. Please try again.", 502)
+        return None, (
+            "Xendit did not confirm every "
+            + ("platform" if platform_route else "seller")
+            + " payment request. "
+            + (
+                "Some requests are held for reconciliation; do not retry these orders."
+                if unresolved
+                else "No payment links were exposed. Please try checkout again."
+            ),
+            502,
+        )
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute(
-        """UPDATE marketplace
-           SET xendit_session_id = ?, xendit_checkout_url = ?
-           WHERE xendit_reference_id = ? AND order_status = 'awaiting_payment'""",
-        (
-            payment_session["payment_session_id"],
-            payment_session["payment_link_url"],
-            reference_id,
-        ),
-    )
     if cart_ids:
-        placeholders = ", ".join("?" for _ in cart_ids)
+        cart_placeholders = ", ".join("?" for _ in cart_ids)
         query = (
-            "DELETE FROM cart WHERE user_id = ? AND id IN ("  # nosec B608: only bound-parameter markers are generated
-            + placeholders
+            "DELETE FROM cart WHERE user_id = ? AND id IN ("  # nosec B608: only bound markers are generated
+            + cart_placeholders
             + ")"
         )
-        cur.execute(
-            query,
-            tuple([buyer_id] + list(cart_ids)),
-        )
+        cur.execute(query, tuple([buyer_id] + list(cart_ids)))
     conn.commit()
     conn.close()
-
-    _record_xendit_payment_event(
-        reference_id,
-        "checkout.created",
-        "created",
-        {
-            "payment_session_id": payment_session["payment_session_id"],
-            "amount": str(total),
-            "currency": current_app.config["XENDIT_CURRENCY"],
-        },
-        _order_ids,
-    )
     return {
-        "status": "redirect",
-        "checkout_url": payment_session["payment_link_url"],
-        "reference_id": reference_id,
+        "status": "success",
+        "redirect_url": url_for(
+            "marketplace_xendit_checkout",
+            batch_reference_id=batch_reference_id,
+        ),
     }, None
+
+
+def _set_marketplace_payment_group_status(reference_id, status):
+    conn = get_db()
+    try:
+        conn.cursor().execute(
+            """UPDATE xendit_marketplace_payment_groups
+               SET payment_status = ?, updated_at = ?
+               WHERE reference_id = ?
+                 AND payment_status IN ('PENDING', 'REQUIRES_RECONCILIATION')""",
+            (status, datetime.now(timezone.utc).isoformat(), reference_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _set_demo_payment_group_status(reference_id, status):
+    conn = get_db()
+    try:
+        conn.cursor().execute(
+            """UPDATE xendit_marketplace_payment_groups
+               SET payment_status = ?, updated_at = ?
+               WHERE reference_id = ? AND payment_status = 'DEMO_PENDING'""",
+            (status, datetime.now(timezone.utc).isoformat(), reference_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def marketplace_xendit_checkout(batch_reference_id):
+    if "user" not in session:
+        return redirect("/login")
+    conn = get_db()
+    try:
+        cur = conn.cursor()
+        buyer = cur.execute(
+            "SELECT id FROM users WHERE username = ?",
+            (session["user"],),
+        ).fetchone()
+        if not buyer:
+            return redirect("/login")
+        groups = cur.execute(
+            """SELECT g.reference_id, g.seller_account_id, g.amount_minor,
+                      g.commission_rate,
+                      g.payment_status, g.split_status, g.checkout_url,
+                      f.shop_name, u.username AS seller_name
+               FROM xendit_marketplace_payment_groups g
+               JOIN users u ON u.id = g.seller_user_id
+               LEFT JOIN xendit_seller_finance f ON f.user_id = u.id
+               WHERE g.batch_reference_id = ?
+                 AND EXISTS (
+                     SELECT 1 FROM marketplace m
+                     WHERE m.xendit_reference_id = g.reference_id
+                       AND m.buyer_username = ?
+                 )
+               ORDER BY u.username""",
+            (batch_reference_id, session["user"]),
+        ).fetchall()
+    finally:
+        conn.close()
+    if not groups:
+        abort(404)
+    return render_template(
+        "marketplace_xendit_checkout.html",
+        groups=groups,
+        platform_route=bool(
+            groups and groups[0]["reference_id"].startswith("agri-platform-")
+        ),
+    )
+
+
+def marketplace_demo_checkout(batch_reference_id):
+    if "user" not in session:
+        return redirect("/login")
+    if not _demo_payments_enabled():
+        abort(404)
+
+    conn = get_db()
+    cur = conn.cursor()
+    buyer = cur.execute(
+        "SELECT id FROM users WHERE username = ?",
+        (session["user"],),
+    ).fetchone()
+    if not buyer:
+        conn.close()
+        return redirect("/login")
+    groups = cur.execute(
+        """SELECT g.reference_id, g.seller_user_id, g.seller_account_id,
+                  g.order_ids, g.amount_minor, g.commission_rate,
+                  g.payment_status, g.split_status, u.username AS seller_name,
+                  COALESCE(f.shop_name, u.username) AS shop_name
+           FROM xendit_marketplace_payment_groups g
+           JOIN users u ON u.id = g.seller_user_id
+           LEFT JOIN xendit_seller_finance f ON f.user_id = u.id
+           WHERE g.batch_reference_id = ?
+             AND EXISTS (
+                 SELECT 1 FROM marketplace m
+                 WHERE m.xendit_reference_id = g.reference_id
+                   AND m.buyer_username = ?
+             )
+           ORDER BY u.username""",
+        (batch_reference_id, session["user"]),
+    ).fetchall()
+
+    if not groups:
+        conn.close()
+        abort(404)
+
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action not in {"complete", "cancel"}:
+            conn.close()
+            flash("Choose whether to complete or cancel the demo checkout.", "danger")
+            return redirect(url_for(
+                "marketplace_demo_checkout",
+                batch_reference_id=batch_reference_id,
+            ))
+
+        if action == "cancel":
+            pending_groups = [
+                group for group in groups
+                if group["payment_status"] == "DEMO_PENDING"
+            ]
+            for group in pending_groups:
+                cur.execute(
+                    """UPDATE xendit_marketplace_payment_groups
+                       SET payment_status = 'DEMO_CANCELLED', updated_at = ?
+                       WHERE reference_id = ? AND payment_status = 'DEMO_PENDING'""",
+                    (datetime.now(timezone.utc).isoformat(), group["reference_id"]),
+                )
+            conn.commit()
+            conn.close()
+            for group in pending_groups:
+                _release_xendit_reservation(group["reference_id"])
+            flash("Demo checkout cancelled; reserved items were released.", "info")
+            return redirect(url_for("view_cart"))
+
+        if any(group["payment_status"] != "DEMO_PENDING" for group in groups):
+            conn.close()
+            flash("This demo checkout is no longer pending.", "warning")
+            return redirect(url_for("my_marketplace_purchases"))
+
+        validated_groups = []
+        for group in groups:
+            expected_method = (
+                "demo_platform"
+                if group["seller_account_id"] == "demo-platform"
+                else "demo_seller"
+            )
+            try:
+                order_ids = [
+                    int(order_id)
+                    for order_id in (group["order_ids"] or "").split(",")
+                    if order_id
+                ]
+            except ValueError:
+                conn.close()
+                flash("Demo order data is invalid; no payment was recorded.", "danger")
+                return redirect(url_for("my_marketplace_purchases"))
+            if not order_ids:
+                conn.close()
+                flash("Demo order data is missing; no payment was recorded.", "danger")
+                return redirect(url_for("my_marketplace_purchases"))
+
+            order_placeholders = ", ".join("?" for _ in order_ids)
+            orders = cur.execute(
+                """SELECT id, user_id, buyer_username, order_status,
+                          payment_method, amount, price, commodity_id,
+                          commodity_name, username, location
+                   FROM marketplace
+                   WHERE id IN (""" + order_placeholders + ")",
+                tuple(order_ids),
+            ).fetchall()
+            if (
+                len(orders) != len(order_ids)
+                or any(
+                    order["buyer_username"] != session["user"]
+                    or order["order_status"] != "awaiting_payment"
+                    or order["payment_method"] != expected_method
+                    or order["user_id"] != group["seller_user_id"]
+                    for order in orders
+                )
+            ):
+                conn.close()
+                flash("Demo order details no longer match; no payment was recorded.", "danger")
+                return redirect(url_for("my_marketplace_purchases"))
+            actual_minor = sum(
+                int(
+                    (
+                        _marketplace_money(order["price"])
+                        * int(order["amount"])
+                        * Decimal("100")
+                    ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+                )
+                for order in orders
+            )
+            if actual_minor != int(group["amount_minor"]):
+                conn.close()
+                flash("Demo order total did not match; no payment was recorded.", "danger")
+                return redirect(url_for("my_marketplace_purchases"))
+            validated_groups.append((group, order_ids, expected_method))
+
+        timestamp = datetime.now(timezone.utc).isoformat()
+        completion_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for group, order_ids, expected_method in validated_groups:
+            split_status = (
+                "PLATFORM_HELD"
+                if expected_method == "demo_platform"
+                else "DEMO_SELLER_CREDITED"
+            )
+            cur.execute(
+                """UPDATE xendit_marketplace_payment_groups
+                   SET payment_status = 'DEMO_SUCCEEDED',
+                       payment_id = ?, split_status = ?, updated_at = ?
+                   WHERE reference_id = ? AND payment_status = 'DEMO_PENDING'""",
+                (
+                    f"demo-payment-{uuid.uuid4().hex}",
+                    split_status,
+                    timestamp,
+                    group["reference_id"],
+                ),
+            )
+            if cur.rowcount != 1:
+                conn.close()
+                flash("Demo checkout changed while processing; no payment was recorded.", "warning")
+                return redirect(url_for("my_marketplace_purchases"))
+            cur.execute(
+                """UPDATE marketplace
+                   SET order_status = 'to_pay', xendit_checkout_url = NULL
+                   WHERE xendit_reference_id = ? AND buyer_username = ?
+                     AND order_status = 'awaiting_payment'
+                     AND payment_method = ?""",
+                (group["reference_id"], session["user"], expected_method),
+            )
+            if cur.rowcount != len(order_ids):
+                conn.close()
+                flash("Demo order changed while processing; no payment was recorded.", "warning")
+                return redirect(url_for("my_marketplace_purchases"))
+            for order in orders:
+                _fulfill_marketplace_order(cur, order, completion_timestamp)
+        conn.commit()
+        conn.close()
+        flash(
+            "Demo checkout completed. This is a simulation; no money was collected or transferred.",
+            "success",
+        )
+        return redirect(url_for("my_marketplace_purchases"))
+
+    conn.close()
+    return render_template(
+        "marketplace_demo_checkout.html",
+        groups=groups,
+        batch_reference_id=batch_reference_id,
+    )
+
+
+def _process_xendit_payment_request_event(event_name, data):
+    reference_id = data.get("reference_id")
+    payment_request_id = data.get("payment_request_id")
+    if not isinstance(reference_id, str) or not isinstance(payment_request_id, str):
+        return "invalid_request_reference"
+
+    conn = get_db()
+    cur = conn.cursor()
+    group = cur.execute(
+        """SELECT reference_id, seller_account_id, amount_minor,
+                  payment_request_id, payment_status
+           FROM xendit_marketplace_payment_groups WHERE reference_id = ?""",
+        (reference_id,),
+    ).fetchone()
+    if not group:
+        conn.close()
+        return "unknown_request"
+    is_platform_route = reference_id.startswith("agri-platform-")
+    expected_business_id = group["seller_account_id"]
+    if (
+        is_platform_route
+        and expected_business_id == _PLATFORM_ACCOUNT_MARKER
+    ):
+        expected_business_id = current_app.config.get("XENDIT_MASTER_ACCOUNT_ID")
+    business_id = data.get("business_id")
+    business_id_mismatch = (
+        (
+            not isinstance(business_id, str)
+            or not business_id.strip()
+            or (
+                expected_business_id
+                and business_id != expected_business_id
+            )
+        )
+        if is_platform_route
+        else business_id != expected_business_id
+    )
+    if (
+        (
+            group["payment_request_id"]
+            and group["payment_request_id"] != payment_request_id
+        )
+        or business_id_mismatch
+    ):
+        conn.close()
+        return "request_mismatch"
+    if group["payment_status"] not in {
+        "PENDING",
+        "REQUIRES_RECONCILIATION",
+    }:
+        conn.close()
+        return "already_processed"
+
+    if event_name == "payment.capture":
+        if data.get("status") != "SUCCEEDED":
+            conn.close()
+            return "not_succeeded"
+        event_amount = data.get("request_amount")
+        if event_amount is None:
+            event_amount = data.get("captured_amount")
+        try:
+            amount_minor = int(
+                (
+                    Decimal(str(event_amount)) * Decimal("100")
+                ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+            )
+        except (InvalidOperation, TypeError, ValueError):
+            conn.close()
+            return "amount_mismatch"
+        if (
+            amount_minor != int(group["amount_minor"])
+            or str(data.get("currency", "")).upper()
+            != current_app.config["XENDIT_CURRENCY"]
+        ):
+            conn.close()
+            return "amount_mismatch"
+
+        cur.execute(
+            """SELECT id, order_status, amount, price, commodity_id,
+                      commodity_name, buyer_username, username, location
+               FROM marketplace
+               WHERE xendit_reference_id = ? AND order_status = 'awaiting_payment'
+               ORDER BY id""",
+            (reference_id,),
+        )
+        orders = cur.fetchall()
+        if not orders:
+            cur.execute(
+                """UPDATE xendit_marketplace_payment_groups
+                   SET payment_status = 'RECONCILIATION_REQUIRED',
+                       payment_id = ?, payment_request_id = ?, updated_at = ?
+                   WHERE reference_id = ?
+                     AND payment_status IN ('PENDING', 'REQUIRES_RECONCILIATION')""",
+                (
+                    data.get("payment_id"),
+                    payment_request_id,
+                    datetime.now(timezone.utc).isoformat(),
+                    reference_id,
+                ),
+            )
+            conn.commit()
+            conn.close()
+            return "reconciliation_required"
+
+        cur.execute(
+            """UPDATE xendit_marketplace_payment_groups
+               SET payment_status = 'SUCCEEDED', payment_id = ?,
+                   payment_request_id = ?,
+                   updated_at = ?
+               WHERE reference_id = ?
+                 AND payment_status IN ('PENDING', 'REQUIRES_RECONCILIATION')""",
+            (
+                data.get("payment_id"),
+                payment_request_id,
+                datetime.now(timezone.utc).isoformat(),
+                reference_id,
+            ),
+        )
+        if cur.rowcount != 1:
+            conn.close()
+            return "already_processed"
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for order in orders:
+            cur.execute(
+                """UPDATE marketplace
+                   SET order_status = 'to_pay', status = 'sold',
+                       xendit_checkout_url = NULL, payment_method = ?
+                   WHERE id = ? AND xendit_reference_id = ?
+                     AND order_status = 'awaiting_payment'""",
+                (
+                    "xendit_platform"
+                    if reference_id.startswith("agri-platform-")
+                    else "xendit",
+                    order["id"],
+                    reference_id,
+                ),
+            )
+            if cur.rowcount == 1:
+                _fulfill_marketplace_order(cur, order, timestamp)
+        conn.commit()
+        conn.close()
+        return "paid"
+
+    conn.close()
+    try:
+        payment_request = get_payment_request(
+            current_app.config.get("XENDIT_SECRET_KEY", ""),
+            payment_request_id,
+            None
+            if reference_id.startswith("agri-platform-")
+            else group["seller_account_id"],
+        )
+    except XenditError as error:
+        current_app.logger.error(
+            "Unable to verify failed Xendit request %s: %s", reference_id, error
+        )
+        return "provider_status_unavailable"
+
+    terminal_status = str(payment_request.get("status", "")).upper()
+    if terminal_status not in {"FAILED", "EXPIRED", "CANCELED", "CANCELLED"}:
+        return "failed_attempt"
+    result = "expired" if terminal_status == "EXPIRED" else "failed"
+    _set_marketplace_payment_group_status(reference_id, terminal_status)
+    _release_xendit_reservation(reference_id)
+    return result
 
 
 def _start_cod_checkout(items, buyer_username, buyer_id, address, cart_ids=None):
@@ -1542,11 +2471,13 @@ def cancel_pending_marketplace_payment(listing_id):
     conn = get_db()
     cur = conn.cursor()
     cur.execute(
-        """SELECT xendit_reference_id
+        """SELECT xendit_reference_id, payment_method
            FROM marketplace
            WHERE id = ? AND buyer_username = ?
              AND order_status = 'awaiting_payment'
-             AND payment_method = 'xendit'""",
+             AND payment_method IN (
+                 'xendit', 'xendit_platform', 'demo_seller', 'demo_platform'
+             )""",
         (listing_id, session["user"]),
     )
     order = cur.fetchone()
@@ -1555,6 +2486,10 @@ def cancel_pending_marketplace_payment(listing_id):
         flash("This pending payment could not be cancelled.")
         return redirect(url_for("my_marketplace_purchases"))
 
+    if order["payment_method"] in {"demo_seller", "demo_platform"}:
+        _set_demo_payment_group_status(
+            order["xendit_reference_id"], "DEMO_CANCELLED"
+        )
     _release_xendit_reservation(order["xendit_reference_id"])
     flash("The unpaid checkout was cancelled and its reserved produce was released.")
     return redirect(url_for("my_marketplace_purchases"))
@@ -2080,7 +3015,12 @@ def view_cart():
         total += item["quantity"] * item["price"]
 
     cart_count = get_cart_count(session["user"])
-    online_payment_enabled = is_online_payment_enabled(cur)
+    payment_route = _marketplace_payment_route(cur)
+    demo_payment_mode = _demo_payments_enabled()
+    online_payment_enabled = (
+        is_online_payment_enabled(cur)
+        and payment_route != "invalid"
+    )
 
     conn.close()
 
@@ -2107,7 +3047,9 @@ def view_cart():
                          cart_count=cart_count,
                          saved_delivery_address=saved_delivery_address,
                          has_saved_delivery_address=has_saved_delivery_address,
-                         online_payment_enabled=online_payment_enabled)
+                         online_payment_enabled=online_payment_enabled,
+                         payment_route=payment_route,
+                         demo_payment_mode=demo_payment_mode)
 
 
 def add_to_cart(listing_id):
@@ -2252,9 +3194,13 @@ def checkout_cart():
 
     conn = get_db()
     cur = conn.cursor()
+    payment_route = _marketplace_payment_route(cur)
     if payment_method == "xendit" and not is_online_payment_enabled(cur):
         conn.close()
         return jsonify({"error": "This feature is currently not available."}), 503
+    if payment_method == "xendit" and payment_route == "invalid":
+        conn.close()
+        return jsonify({"error": "Marketplace payment flow is not configured correctly."}), 503
 
     cur.execute("SELECT id FROM users WHERE username = ?", (session["user"],))
     user = cur.fetchone()
@@ -2350,6 +3296,7 @@ def xendit_payment_webhook():
         "payment_session.completed",
         "payment_session.expired",
         "payment.capture",
+        "payment.failure",
         "capture.succeeded",
     }:
         return jsonify({"status": "ignored"}), 200
@@ -2360,6 +3307,54 @@ def xendit_payment_webhook():
     reference_id = data.get("reference_id") or payload.get("reference_id")
     if not isinstance(reference_id, str) or not reference_id:
         return jsonify({"error": "Webhook is missing its reference ID"}), 400
+
+    if event_name == "payment.failure":
+        if not data.get("payment_request_id"):
+            return jsonify({"status": "ignored"}), 200
+        result = _process_xendit_payment_request_event(event_name, data)
+        _record_xendit_payment_event(
+            reference_id,
+            event_name,
+            result,
+            data,
+            _xendit_order_ids(reference_id),
+        )
+        if result == "provider_status_unavailable":
+            return jsonify({"error": "Unable to verify payment request status"}), 503
+        if result in {"request_mismatch", "invalid_request_reference"}:
+            return jsonify({"error": "Payment event did not match the pending order"}), 400
+        if result == "unknown_request":
+            return jsonify({"status": "ignored"}), 200
+        return jsonify({"status": result}), 200
+
+    if event_name == "payment.capture" and data.get("payment_request_id"):
+        result = _process_xendit_payment_request_event(event_name, data)
+        _record_xendit_payment_event(
+            reference_id,
+            event_name,
+            result,
+            data,
+            _xendit_order_ids(reference_id),
+        )
+        if result in {
+            "request_mismatch",
+            "amount_mismatch",
+            "invalid_request_reference",
+        }:
+            current_app.logger.error(
+                "Rejected Xendit Payment Request event for reference %s: %s",
+                reference_id,
+                result,
+            )
+            return jsonify({"error": "Payment event did not match the pending order"}), 400
+        if result == "unknown_request":
+            return jsonify({"status": "ignored"}), 200
+        if result == "reconciliation_required":
+            current_app.logger.error(
+                "Captured Xendit payment has no pending marketplace orders: %s",
+                reference_id,
+            )
+        return jsonify({"status": result}), 200
 
     order_ids = _xendit_order_ids(reference_id)
     result = _process_xendit_payment_event(event_name, reference_id, data)
@@ -3168,6 +4163,17 @@ def register(application):
     application.add_url_rule('/marketplace/cart/update/<int:cart_id>', endpoint='update_cart_item', view_func=update_cart_item, methods=['POST'])
     application.add_url_rule('/marketplace/cart/remove/<int:cart_id>', endpoint='remove_from_cart', view_func=remove_from_cart, methods=['POST'])
     application.add_url_rule('/marketplace/cart/checkout', endpoint='checkout_cart', view_func=checkout_cart, methods=['POST'])
+    application.add_url_rule(
+        '/marketplace/xendit-checkout/<batch_reference_id>',
+        endpoint='marketplace_xendit_checkout',
+        view_func=marketplace_xendit_checkout,
+    )
+    application.add_url_rule(
+        '/marketplace/demo-checkout/<batch_reference_id>',
+        endpoint='marketplace_demo_checkout',
+        view_func=marketplace_demo_checkout,
+        methods=['GET', 'POST'],
+    )
     application.add_url_rule(
         '/xendit/webhook',
         endpoint='xendit_payment_webhook',

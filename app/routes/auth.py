@@ -153,9 +153,13 @@ def register_user():
         email = (request.form.get("email", "") or f"{username}@example.com").strip().lower()
         raw_password = request.form.get("password", "")
         confirm_password = request.form.get("confirm_password", raw_password)
+        role = (request.form.get("role") or request.form.get("account_role") or "buyer").strip().lower()
 
         if not username or not raw_password:
             flash("Username and password are required")
+            return render_template("register.html")
+        if role not in {"buyer", "seller"}:
+            flash("Choose either Buyer or Seller as your account role")
             return render_template("register.html")
         if len(username) < 3:
             flash("Username must be at least 3 characters")
@@ -176,7 +180,6 @@ def register_user():
 
         _ensure_password_reset_table()
         password = generate_password_hash(raw_password)
-        role = "user"
 
         conn = get_db()
         cur = conn.cursor()
@@ -201,6 +204,11 @@ def register_user():
                     and not existing_user["is_verified"]
                     and check_password_hash(existing_user["password"], raw_password)
                 ):
+                    cur.execute(
+                        "UPDATE users SET role=? WHERE id=?",
+                        (role, existing_user["id"]),
+                    )
+                    conn.commit()
                     session.clear()
                     session["email_verification_email"] = existing_user["email"]
                     sent = _issue_email_verification_code(existing_user["id"], existing_user["email"])

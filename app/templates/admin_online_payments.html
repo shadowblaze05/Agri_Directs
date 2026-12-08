@@ -18,7 +18,7 @@
     <a class="breadcrumb-link" href="{{ url_for('admin') }}">Admin Console</a>
     <div class="page-heading mt-2 mb-4">
       <h1 class="h3 mb-1">Online payment monitoring</h1>
-      <p class="text-muted mb-0">Monitor Xendit checkout sessions and their current marketplace order state.</p>
+      <p class="text-muted mb-0">Monitor online orders and choose the checkout flow used for new marketplace orders.</p>
     </div>
 
     {% with messages = get_flashed_messages(with_categories=true) %}
@@ -31,14 +31,19 @@
     {% endwith %}
 
     <div class="alert alert-info" role="note">
-      Statuses reflect the latest state saved by Agri-Direct. Provider callback payloads, checkout links, and credentials are not exposed in this workspace.
+      {% if payment_provider_mode == 'demo' %}
+      <strong>DEMO MODE:</strong> Both flows are local simulations. No Xendit request is made and no real money is collected, held, or transferred.
+      {% else %}
+      <strong>Xendit Test Mode:</strong> both flows use sandbox payment requests and do not move real money. Buyer → Seller uses the seller sub-account; Buyer → Platform uses the platform/master account and does not settle funds to sellers.
+      {% endif %}
+      Provider callback payloads, checkout links, and credentials are not exposed in this workspace.
     </div>
 
     <section class="card shadow-sm border-0 mb-4">
       <div class="card-body d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3">
         <div>
           <h2 class="h5 mb-1">Online payment availability</h2>
-          <p class="small text-muted mb-2">Control whether buyers can start Xendit online checkout. Cash on delivery remains available.</p>
+          <p class="small text-muted mb-2">Control whether buyers can start online checkout. Cash on delivery remains available.</p>
           {% if online_payment_enabled %}
           <span class="badge text-bg-success">Enabled</span>
           {% else %}
@@ -56,6 +61,51 @@
       </div>
     </section>
 
+    <section class="card shadow-sm border-0 mb-4">
+      <div class="card-body">
+        <div class="d-flex flex-column flex-md-row justify-content-between gap-3">
+          <div>
+            <h2 class="h5 mb-1">Marketplace payment flow</h2>
+            <p class="small text-muted mb-2">Applies to new online checkouts only. Existing orders keep their original flow.</p>
+            <span class="badge text-bg-secondary">{{ 'Local demo simulation' if payment_provider_mode == 'demo' else 'Xendit Test Mode' }}</span>
+          </div>
+        </div>
+        {% if payment_route == 'invalid' %}
+        <div class="alert alert-danger mt-3 mb-0" role="alert">
+          The saved payment flow is invalid. Select a valid flow and save it before accepting online checkouts.
+        </div>
+        {% endif %}
+        <form method="post" action="{{ url_for('update_marketplace_payment_route') }}" class="mt-3">
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="radio" name="payment_route" id="route-seller"
+                   value="seller_direct" {% if payment_route == 'seller_direct' %}checked{% endif %}>
+            <label class="form-check-label" for="route-seller">
+              <strong>Buyer → Seller</strong>
+              <span class="d-block small text-muted">
+                {{ 'Local simulated seller credit; no Xendit call.' if payment_provider_mode == 'demo' else 'Xendit Test Mode payment request to the seller sub-account, with the configured commission split.' }}
+              </span>
+            </label>
+          </div>
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="radio" name="payment_route" id="route-platform"
+                   value="platform" {% if payment_route == 'platform' %}checked{% endif %}>
+            <label class="form-check-label" for="route-platform">
+              <strong>Buyer → Platform <span class="badge text-bg-warning">{{ 'Local demo' if payment_provider_mode == 'demo' else 'Xendit Test Mode' }}</span></strong>
+              <span class="d-block small text-muted">
+                {% if payment_provider_mode == 'demo' %}
+                Simulated platform collection only; no Xendit request, real money, escrow, or seller settlement.
+                {% else %}
+                Xendit Test Mode payment request to the platform/master account. Seller settlement remains a separate client implementation.
+                {% endif %}
+              </span>
+            </label>
+          </div>
+          <button class="btn btn-primary" type="submit">Save payment flow</button>
+          <span class="small text-muted ms-2">Client completion checklist: docs/payment_gateway_client_handoff.md</span>
+        </form>
+      </div>
+    </section>
+
     <div class="row g-3 mb-4">
       <div class="col-sm-6 col-xl"><div class="card h-100"><div class="card-body">
         <div class="small text-muted">Online payment orders</div><div class="fs-3 fw-bold">{{ total_count }}</div>
@@ -64,10 +114,10 @@
         <div class="small text-muted">Awaiting confirmation</div><div class="fs-3 fw-bold text-warning">{{ pending_count }}</div>
       </div></div></div>
       <div class="col-sm-6 col-xl"><div class="card h-100"><div class="card-body">
-        <div class="small text-muted">Payment confirmed</div><div class="fs-3 fw-bold text-success">{{ confirmed_count }}</div>
+        <div class="small text-muted">Provider-confirmed or demo-completed</div><div class="fs-3 fw-bold text-success">{{ confirmed_count }}</div>
       </div></div></div>
       <div class="col-sm-6 col-xl"><div class="card h-100"><div class="card-body">
-        <div class="small text-muted">Confirmed order value</div><div class="fs-3 fw-bold">PHP {{ '%.2f'|format(confirmed_value) }}</div>
+        <div class="small text-muted">Completed online order value (includes demos)</div><div class="fs-3 fw-bold">PHP {{ '%.2f'|format(confirmed_value) }}</div>
       </div></div></div>
       <div class="col-sm-6 col-xl"><div class="card h-100"><div class="card-body">
         <div class="small text-muted">Failed / rejected events</div><div class="fs-3 fw-bold text-danger">{{ failed_event_count }}</div>
@@ -77,7 +127,7 @@
     <section class="card shadow-sm border-0">
       <div class="card-body">
         <h2 class="h5">Online payment order details</h2>
-        <p class="small text-muted">An awaiting-payment order is waiting for Xendit confirmation. A recorded session ID means checkout was created; a confirmed order has advanced past awaiting payment.</p>
+        <p class="small text-muted">An awaiting-payment order is waiting for provider confirmation or demo completion. Demo rows are simulations, not payments.</p>
         <form class="row g-2 mb-3" method="get">
           <div class="col-md">
             <label class="visually-hidden" for="payment-search">Search payment orders</label>
@@ -110,7 +160,16 @@
                 <td>{{ payment['commodity_name'] or 'Unnamed commodity' }}</td>
                 <td>PHP {{ '%.2f'|format(payment['payment_amount'] or 0) }}<br><small class="text-muted">{{ payment['amount'] or 0 }} {{ payment['unit'] or 'kg' }} × PHP {{ '%.2f'|format(payment['price'] or 0) }}</small></td>
                 <td>
-                  {% if payment['order_status'] == 'awaiting_payment' %}
+                  {% if payment['payment_method'] == 'xendit_platform' %}
+                    <span class="badge text-bg-primary">Xendit Test: Buyer → Platform</span>
+                    <div class="small text-muted">{{ 'Awaiting Xendit confirmation' if payment['order_status'] == 'awaiting_payment' else 'Platform account payment confirmed; seller settlement pending' }}</div>
+                  {% elif payment['payment_method'] == 'demo_seller' %}
+                    <span class="badge text-bg-info">Demo: Buyer → Seller</span>
+                    <div class="small text-muted">{{ 'Awaiting demo completion' if payment['order_status'] == 'awaiting_payment' else 'Simulated only' }}</div>
+                  {% elif payment['payment_method'] == 'demo_platform' %}
+                    <span class="badge text-bg-warning">Demo: Buyer → Platform</span>
+                    <div class="small text-muted">{{ 'Awaiting demo completion' if payment['order_status'] == 'awaiting_payment' else 'Held in demo only; no seller settlement' }}</div>
+                  {% elif payment['order_status'] == 'awaiting_payment' %}
                     <span class="badge text-bg-warning">Awaiting payment</span>
                     <div class="small text-muted">{{ 'Waiting for Xendit confirmation' if payment['xendit_session_id'] else 'Checkout session not recorded' }}</div>
                   {% elif payment['payment_method'] == 'xendit' %}

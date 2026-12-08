@@ -228,6 +228,8 @@
         {% if session.get('role') != 'buyer' %}
         <a class="nav-link" href="{{ url_for('my_marketplace_listings') }}"><i class="fas fa-list me-2"></i>My Listings</a>
         <a class="nav-link active" href="{{ url_for('my_marketplace_transactions') }}" aria-current="page"><i class="fas fa-receipt me-2"></i>Transactions</a>
+        <a class="nav-link" href="{{ url_for('seller_payment_onboarding') }}"><i class="fas fa-link me-2"></i>Seller payment setup</a>
+        <a class="nav-link" href="{{ url_for('seller_earnings') }}"><i class="fas fa-wallet me-2"></i>Seller earnings</a>
         {% endif %}
         {% if session.get('role') != 'buyer' %}
         <a class="nav-link" href="/marketplace/my-preorder-requests"><i class="fas fa-inbox me-2"></i>Pre-order Requests</a>
@@ -444,7 +446,19 @@
                 </p>
                 {% elif order['payment_method'] == 'xendit' %}
                 <p class="small text-muted mb-2">
-                  <i class="fas fa-lock me-1"></i>Online payment via Xendit
+                  <i class="fas fa-lock me-1"></i>Buyer order paid via Xendit
+                </p>
+                {% elif order['payment_method'] == 'xendit_platform' %}
+                <p class="small text-warning mb-2">
+                  <i class="fas fa-circle-info me-1"></i>Buyer paid Agri-Direct in Xendit Test Mode; seller settlement is pending and not automated.
+                </p>
+                {% elif order['payment_method'] == 'demo_seller' %}
+                <p class="small text-warning mb-2">
+                  <i class="fas fa-circle-info me-1"></i>Buyer → Seller demo; simulated credit only.
+                </p>
+                {% elif order['payment_method'] == 'demo_platform' %}
+                <p class="small text-warning mb-2">
+                  <i class="fas fa-circle-info me-1"></i>Buyer → Platform demo; no seller settlement.
                 </p>
                 {% endif %}
                 {% if current_status == 'awaiting_payment' %}

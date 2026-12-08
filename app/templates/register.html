@@ -104,6 +104,42 @@
         .requirements-list li {
             padding: 3px 0;
         }
+        .role-choice {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 12px;
+        }
+        .role-choice input {
+            position: absolute;
+            opacity: 0;
+            pointer-events: none;
+        }
+        .role-choice label {
+            border: 2px solid #e9ecef;
+            border-radius: 8px;
+            padding: 14px 10px;
+            margin: 0;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .role-choice label i {
+            display: block;
+            font-size: 22px;
+            margin-bottom: 6px;
+        }
+        .role-choice input:checked + label {
+            border-color: #2d5016;
+            background: #edf4e8;
+            color: #2d5016;
+            box-shadow: 0 0 0 0.15rem rgba(45, 80, 22, 0.12);
+        }
+        .role-choice input:focus-visible + label {
+            outline: 3px solid rgba(45, 80, 22, 0.25);
+        }
+        @media (max-width: 420px) {
+            .role-choice { grid-template-columns: 1fr; }
+        }
     </style>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
 </head>
@@ -129,6 +165,24 @@
 
             <!-- Registration Form -->
             <form method="POST">
+                <fieldset class="mb-4">
+                    <legend class="form-label"><i class="fas fa-user-tag"></i> I want to join as *</legend>
+                    <div class="role-choice" role="radiogroup" aria-label="Account role">
+                        <input type="radio" name="role" id="role_buyer" value="buyer" checked required>
+                        <label for="role_buyer">
+                            <i class="fas fa-shopping-basket"></i>
+                            <strong>Buyer</strong>
+                            <span class="d-block small text-muted">Browse and purchase products</span>
+                        </label>
+                        <input type="radio" name="role" id="role_seller" value="seller" required>
+                        <label for="role_seller">
+                            <i class="fas fa-seedling"></i>
+                            <strong>Seller</strong>
+                            <span class="d-block small text-muted">Sell harvest and manage listings</span>
+                        </label>
+                    </div>
+                </fieldset>
+
                 <div class="mb-3">
                     <label class="form-label"><i class="fas fa-user"></i> Username</label>
                     <input type="text" name="username" class="form-control" placeholder="Choose a unique username" 

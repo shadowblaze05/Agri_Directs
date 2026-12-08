@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seller earnings | Agri-Direct</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="bg-light">
+  <main class="container py-5">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+      <div>
+        <a href="{{ url_for('marketplace') }}" class="text-decoration-none">&larr; Marketplace</a>
+        <h1 class="h3 mt-2 mb-1">Seller earnings</h1>
+        <p class="text-muted mb-0">{{ finance['shop_name'] if finance else user['username'] }} · {{ 'Demo simulation' if demo_mode else 'Sandbox only' }}</p>
+      </div>
+      <a class="btn btn-outline-success" href="{{ url_for('seller_payment_onboarding') }}">Payout settings</a>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+      <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    {% if demo_mode %}
+    <div class="alert alert-warning">
+      <strong>DEMO ONLY:</strong> amounts are simulated and no provider balance exists. Demo payouts only update this app; no money is transferred.
+      Buyer-to-platform demo amounts are not seller earnings and do not implement escrow or settlement.
+    </div>
+    {% else %}
+    <div class="alert alert-info">
+      Your balance and payouts are read from your Xendit Test Mode sub-account. Test transactions never transfer real money.
+      Earnings are counted only after payment and commission split confirmation, before Xendit's processing fees.
+      Cash-out availability is capped by the actual Test Mode balance.
+    </div>
+    {% endif %}
+    {% if balance_error %}
+    <div class="alert alert-danger" role="alert">Could not retrieve the Xendit Test Mode balance: {{ balance_error }}</div>
+    {% endif %}
+
+    <div class="row g-3 mb-4">
+      <div class="col-md-4"><div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <div class="small text-muted">Confirmed seller earnings</div>
+        <div class="fs-3 fw-bold">PHP {{ '%.2f'|format(earned_minor / 100) }}</div>
+      </div></div></div>
+      <div class="col-md-4"><div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <div class="small text-muted">{{ 'Simulated seller credit' if demo_mode else 'Xendit Test Mode cash balance' }}</div>
+        <div class="fs-3 fw-bold">{% if provider_balance_minor is not none %}PHP {{ '%.2f'|format(provider_balance_minor / 100) }}{% else %}Unavailable{% endif %}</div>
+      </div></div></div>
+      <div class="col-md-4"><div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <div class="small text-muted">Available to request</div>
+        <div class="fs-3 fw-bold text-success">PHP {{ '%.2f'|format(cashout_available_minor / 100) }}</div>
+        <div class="small text-muted">Pending or completed payouts reserved: PHP {{ '%.2f'|format(reserved_minor / 100) }}</div>
+      </div></div></div>
+    </div>
+
+    <section class="card border-0 shadow-sm mb-4">
+      <div class="card-body">
+        <h2 class="h5">{{ 'Record a simulated payout' if demo_mode else 'Request a sandbox cash-out' }}</h2>
+        <p class="small text-muted">{% if demo_mode %}No payout destination is used; this only records a demo state.{% elif finance and finance['payout_last4'] %}Saved payout destination ending in {{ finance['payout_last4'] }}. Update your payout settings to use a different GCash wallet.{% else %}No payout destination is saved. Add one in payout settings before requesting a cash-out.{% endif %}</p>
+        <form method="post" action="{{ url_for('request_seller_payout') }}" class="row g-2 align-items-end">
+          <div class="col-sm-5 col-md-4">
+            <label class="form-label" for="payout-amount">Amount (PHP)</label>
+            <input class="form-control" id="payout-amount" name="amount" type="number" min="0.01" step="0.01" max="{{ '%.2f'|format(cashout_available_minor / 100) }}" required>
+          </div>
+          <div class="col-sm-auto"><button class="btn btn-success" type="submit" {% if cashout_available_minor <= 0 or (not demo_mode and (not finance or not finance['payout_last4'])) %}disabled{% endif %}>Request payout</button></div>
+        </form>
+      </div>
+    </section>
+
+    <section class="card border-0 shadow-sm mb-4">
+      <div class="card-body">
+        <h2 class="h5">Online and demo orders</h2>
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead><tr><th>Reference</th><th>Gross</th><th>Commission</th><th>Payment</th><th>Split</th><th>Created</th></tr></thead>
+            <tbody>
+              {% for group in groups %}
+              <tr>
+                <td class="font-monospace small">{{ group['reference_id'] }}</td>
+                <td>PHP {{ '%.2f'|format(group['amount_minor'] / 100) }}</td>
+                <td>PHP {{ '%.2f'|format(group['commission_amount_minor'] / 100) }} ({{ group['commission_rate'] }}%)</td>
+                <td>{{ group['payment_status']|replace('_', ' ')|title }}</td>
+                <td>{{ group['split_status']|replace('_', ' ')|title }}</td>
+                <td>{{ group['created_at'] }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="6" class="text-center text-muted py-4">No online orders yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card border-0 shadow-sm">
+      <div class="card-body">
+        <h2 class="h5">Payout history</h2>
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead><tr><th>Reference</th><th>Amount</th><th>Status</th><th>Provider payout ID</th><th>Updated</th></tr></thead>
+            <tbody>
+              {% for payout in payouts %}
+              <tr>
+                <td class="font-monospace small">{{ payout['reference_id'] }}</td>
+                <td>PHP {{ '%.2f'|format(payout['amount_minor'] / 100) }}</td>
+                <td>{{ payout['status']|replace('_', ' ')|title }}{% if payout['failure_code'] %}<div class="small text-danger">{{ payout['failure_code'] }}</div>{% endif %}</td>
+                <td class="font-monospace small">{{ payout['payout_id'] or 'Awaiting provider confirmation' }}</td>
+                <td>{{ payout['updated_at'] }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="5" class="text-center text-muted py-4">No payout requests yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -142,7 +142,8 @@ def _clear_profile_photo_after_failed_scan(username):
 def _profile_data(cursor, username):
     cursor.execute(
         """SELECT username, first_name, last_name, email, phone_number,
-                  profile_picture, bio, role, is_verified, location_latitude,
+                  xendit_seller_account_id, profile_picture, bio, role,
+                  is_verified, location_latitude,
                   location_longitude, profile_photo_captured_at,
                   profile_photo_scan_verified_at, psgc_location, geotag_location,
                   profile_picture_public
@@ -391,7 +392,6 @@ def update_profile():
             flash("Choose either Buyer or Seller as your account role.", "danger")
             conn.close()
             return redirect(url_for("update_profile"))
-
         cur.execute("SELECT username FROM users WHERE email=? AND username<>?", (email, session["user"]))
         if cur.fetchone():
             flash("That email address is already in use.")
@@ -399,10 +399,12 @@ def update_profile():
             return redirect(url_for("update_profile"))
 
         cur.execute(
-            "UPDATE users SET first_name=?, last_name=?, email=?, phone_number=?, bio=?, role=?, updated_at=? "
+            "UPDATE users SET first_name=?, last_name=?, email=?, phone_number=?, "
+            "bio=?, role=?, updated_at=? "
             "WHERE username=?",
             (
-                first_name, last_name, email, phone_number or None, bio or None, account_role,
+                first_name, last_name, email, phone_number or None,
+                bio or None, account_role,
                 datetime.now(timezone.utc).isoformat(), session["user"],
             ),
         )

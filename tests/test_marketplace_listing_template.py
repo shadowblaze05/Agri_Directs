@@ -64,6 +64,69 @@ def test_add_listing_renders_inventory_crop_as_option_text():
     assert "Camera-verified thumbnail" not in rendered
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_add_listing_requires_xendit_setup(monkeypatch, method):
+    monkeypatch.setattr(marketplace_routes, "_seller_access_denied", lambda: None)
+    monkeypatch.setattr(
+        marketplace_routes, "_seller_xendit_setup_complete", lambda _username: False
+    )
+
+    with app_module.app.test_request_context("/marketplace/add", method=method):
+        from flask import session
+
+        session["user"] = "seller"
+        session["role"] = "seller"
+        response = marketplace_routes.add_marketplace_listing()
+
+    assert response.status_code == 302
+    assert response.location.endswith("/marketplace/seller/onboarding")
+
+
+def test_seller_xendit_setup_requires_test_account_and_gcash_profile(monkeypatch):
+    profile = {
+        "xendit_seller_account_id": "seller-business-id",
+        "account_status": "LIVE",
+        "account_mode": "test",
+        "payout_details_ciphertext": "encrypted-details",
+    }
+
+    class FakeCursor:
+        def execute(self, *_args, **_kwargs):
+            return self
+
+        def fetchone(self):
+            return profile
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def close(self):
+            return None
+
+    monkeypatch.setattr(marketplace_routes, "get_db", FakeConnection)
+    monkeypatch.setattr(
+        marketplace_routes,
+        "decrypt_payout_details",
+        lambda _ciphertext: {
+            "gcash_number": "09171234567",
+            "personal_mobile_number": "+639171234567",
+        },
+    )
+
+    assert marketplace_routes._seller_xendit_setup_complete("seller") is True
+
+    monkeypatch.setattr(
+        marketplace_routes,
+        "decrypt_payout_details",
+        lambda _ciphertext: {
+            "account_number": "123456789",
+            "swift_bic": "ABCDPHMM",
+        },
+    )
+    assert marketplace_routes._seller_xendit_setup_complete("seller") is False
+
+
 @pytest.mark.parametrize(
     "role",
     ["buyer", "seller"],

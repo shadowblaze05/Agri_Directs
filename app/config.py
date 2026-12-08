@@ -29,6 +29,15 @@ def validate_security_config(config):
     app_env = str(config.get("APP_ENV", "development")).strip().lower()
     if app_env not in {"development", "testing", "production"}:
         raise RuntimeError("APP_ENV must be development, testing, or production")
+    payment_provider_mode = str(
+        config.get("PAYMENT_PROVIDER_MODE", "xendit")
+    ).strip().lower()
+    if payment_provider_mode not in {"xendit", "demo"}:
+        raise RuntimeError("PAYMENT_PROVIDER_MODE must be xendit or demo")
+    if payment_provider_mode == "demo" and app_env not in {"development", "testing"}:
+        raise RuntimeError(
+            "PAYMENT_PROVIDER_MODE=demo is only allowed in development or testing"
+        )
     if not config.get("SQLALCHEMY_DATABASE_URI"):
         raise RuntimeError("Set DATABASE_URL or explicit PostgreSQL connection variables")
 
@@ -147,8 +156,14 @@ class Config:
     APP_BASE_URL = os.environ.get("APP_BASE_URL", "http://localhost:5000")
     XENDIT_SECRET_KEY = os.environ.get("XENDIT_SECRET_KEY", "").strip()
     XENDIT_WEBHOOK_TOKEN = os.environ.get("XENDIT_WEBHOOK_TOKEN", "").strip()
+    XENDIT_SPLIT_WEBHOOK_TOKEN = os.environ.get("XENDIT_SPLIT_WEBHOOK_TOKEN", "").strip()
+    XENDIT_PAYOUT_WEBHOOK_TOKEN = os.environ.get("XENDIT_PAYOUT_WEBHOOK_TOKEN", "").strip()
+    XENDIT_ACCOUNT_WEBHOOK_TOKEN = os.environ.get("XENDIT_ACCOUNT_WEBHOOK_TOKEN", "").strip()
+    XENDIT_MASTER_ACCOUNT_ID = os.environ.get("XENDIT_MASTER_ACCOUNT_ID", "").strip()
+    PAYMENT_PROVIDER_MODE = os.environ.get("PAYMENT_PROVIDER_MODE", "xendit").strip().lower()
     XENDIT_COUNTRY = os.environ.get("XENDIT_COUNTRY", "PH").strip().upper()
     XENDIT_CURRENCY = os.environ.get("XENDIT_CURRENCY", "PHP").strip().upper()
+    SELLER_PAYOUT_ENCRYPTION_KEY = os.environ.get("SELLER_PAYOUT_ENCRYPTION_KEY", "").strip()
 
     @staticmethod
     def validate(config):

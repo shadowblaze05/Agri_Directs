@@ -23,6 +23,7 @@ database.db
 # Editor and OS files
 .DS_Store
 
+change_superadmin_credentials.py
 
 Chapter_IV_Results_and_Discussion.txt
 EXPECTED_OUTCOMES_DOCUMENTATION.md

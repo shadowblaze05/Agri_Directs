@@ -242,10 +242,10 @@
                             {% if stage_name == 'To Pay' %}
                                 {% if order['order_status'] == 'awaiting_payment' %}
                                     <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 5%"></div></div>
-                                    <small class="text-muted d-block mb-2" data-payment-status-message><i class="fas fa-clock me-1"></i>Waiting for Xendit to confirm your payment. This page will update automatically.</small>
+                                    <small class="text-muted d-block mb-2" data-payment-status-message><i class="fas fa-clock me-1"></i>{% if order['payment_method'] == 'demo_platform' %}Waiting for you to complete the buyer-to-platform demo.{% elif order['payment_method'] == 'demo_seller' %}Waiting for you to complete the buyer-to-seller demo.{% elif order['payment_method'] == 'xendit_platform' %}Waiting for Xendit Test Mode to confirm payment to Agri-Direct.{% else %}Waiting for Xendit to confirm the order with {{ order['seller_name'] }}. This page will update automatically.{% endif %}</small>
                                     {% if order['xendit_checkout_url'] %}
                                     <a class="btn btn-success btn-sm" href="{{ order['xendit_checkout_url'] }}" target="_blank" rel="noopener noreferrer">
-                                        <i class="fas fa-lock me-1"></i>Continue to payment
+                                        <i class="fas fa-lock me-1"></i>{% if order['payment_method'] in ['demo_seller', 'demo_platform'] %}Open simulated checkout{% elif order['payment_method'] == 'xendit_platform' %}Pay Agri-Direct via Xendit Test Mode{% else %}Pay {{ order['seller_name'] }} via Xendit Test Mode{% endif %}
                                     </a>
                                     {% endif %}
                                     <form class="mt-2" method="POST" action="{{ url_for('cancel_pending_marketplace_payment', listing_id=order['id']) }}" onsubmit="return confirm('Cancel this unpaid checkout? Do not cancel if you have already paid. This will release all produce in the same checkout.');">
@@ -257,6 +257,15 @@
                                 {% elif order['payment_method'] == 'cod' %}
                                     <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 10%"></div></div>
                                     <small class="text-muted"><i class="fas fa-money-bill-wave me-1"></i>Cash on delivery. Pay the seller when your order arrives.</small>
+                                {% elif order['payment_method'] in ['demo_seller', 'demo_platform'] %}
+                                    <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 10%"></div></div>
+                                    <small class="text-warning"><i class="fas fa-circle-info me-1"></i>Demo only: order state updated without collecting or transferring money.</small>
+                                {% elif order['payment_method'] == 'xendit_platform' %}
+                                    <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 10%"></div></div>
+                                    <small class="text-muted"><i class="fas fa-check-circle me-1"></i>Xendit Test Mode payment confirmed to Agri-Direct; seller settlement is not included.</small>
+                                {% elif order['payment_method'] == 'xendit' %}
+                                    <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 10%"></div></div>
+                                    <small class="text-muted"><i class="fas fa-check-circle me-1"></i>Online checkout confirmed for your order with {{ order['seller_name'] }}.</small>
                                 {% else %}
                                     <div class="progress order-progress mb-2"><div class="progress-bar" style="width: 10%"></div></div>
                                     <small class="text-muted"><i class="fas fa-clock me-1"></i>Waiting for the seller to start packing your order.</small>

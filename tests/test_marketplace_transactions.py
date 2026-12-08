@@ -277,8 +277,9 @@ def test_buyer_purchases_show_a_continue_payment_link_for_pending_xendit_order(m
 
     assert response.status_code == 200
     assert b"Awaiting Payment" in response.data
-    assert b"Waiting for Xendit to confirm your payment." in response.data
+    assert b"Waiting for Xendit to confirm the order with farmer." in response.data
     assert b'href="https://dev.xen.to/test-session"' in response.data
+    assert b"Pay farmer via Xendit" in response.data
     assert b"Cancel unpaid checkout" in response.data
     assert b'data-order-id="29"' in response.data
     assert b"This page will update automatically." in response.data
@@ -325,7 +326,10 @@ def test_buyer_can_cancel_their_own_pending_xendit_checkout(monkeypatch):
             return self
 
         def fetchone(self):
-            return {"xendit_reference_id": "agri-test-reference"}
+            return {
+                "xendit_reference_id": "agri-test-reference",
+                "payment_method": "xendit",
+            }
 
     class FakeConnection:
         def cursor(self):
@@ -449,7 +453,7 @@ def test_seller_cannot_start_packing_before_payment_is_confirmed(monkeypatch):
 
     assert response.status_code == 200
     assert b"Awaiting Payment" in response.data
-    assert b"Online payment via Xendit" in response.data
+    assert b"Buyer order paid via Xendit" in response.data
     assert b"Online payment confirmed by Xendit" not in response.data
     assert b"Waiting for the buyer's payment confirmation." in response.data
     assert b"Mark as Packing" not in response.data
@@ -542,32 +546,14 @@ def test_checkout_requires_delivery_address_before_database_access(monkeypatch):
 
 
 def test_checkout_saves_delivery_address_on_order(monkeypatch):
-    listing = {
-        "id": 3,
-        "user_id": 4,
-        "username": "farmer",
-        "commodity_id": 9,
-        "commodity_name": "Tomatoes",
-        "amount": 5,
-        "price": 45,
-        "unit": "kg",
-        "listing_date": "2026-10-09 19:41:00",
-        "expiry_date": None,
-        "description": "Fresh produce",
-        "location": "Farm location",
-        "main_image": "tomatoes.jpg",
-        "listing_type": "standard",
-        "available_date": None,
-    }
     cart_item = {
         "cart_id": 16,
         "listing_id": 3,
         "quantity": 5,
         "listing_status": "available",
     }
-    marketplace_updates = []
     saved_address_updates = []
-    session_payloads = []
+    checkout_calls = []
 
     class FakeCursor:
         def __init__(self):
@@ -576,8 +562,6 @@ def test_checkout_saves_delivery_address_on_order(monkeypatch):
 
         def execute(self, query, params=()):
             self.query = query
-            if query.lstrip().startswith("UPDATE marketplace"):
-                marketplace_updates.append((query, params))
             if query.lstrip().startswith("UPDATE users"):
                 saved_address_updates.append((query, params))
             return self
@@ -585,8 +569,6 @@ def test_checkout_saves_delivery_address_on_order(monkeypatch):
         def fetchone(self):
             if "SELECT id FROM users" in self.query:
                 return {"id": 5}
-            if "FROM marketplace" in self.query and "status = 'available'" in self.query:
-                return listing
             return None
 
         def fetchall(self):
@@ -605,19 +587,14 @@ def test_checkout_saves_delivery_address_on_order(monkeypatch):
             return None
 
     monkeypatch.setattr(marketplace_routes, "get_db", FakeConnection)
-    monkeypatch.setitem(app_module.app.config, "XENDIT_SECRET_KEY", "test-secret")
-    monkeypatch.setitem(app_module.app.config, "XENDIT_COUNTRY", "PH")
-    monkeypatch.setitem(app_module.app.config, "XENDIT_CURRENCY", "PHP")
-    monkeypatch.setitem(app_module.app.config, "APP_BASE_URL", "https://agri.example")
-
-    def create_session(_secret_key, payload):
-        session_payloads.append(payload)
+    def start_checkout(items, buyer_username, buyer_id, address, cart_ids=None):
+        checkout_calls.append((items, buyer_username, buyer_id, address, cart_ids))
         return {
-            "payment_session_id": "ps-test",
-            "payment_link_url": "https://dev.xen.to/pay-test",
-        }
+            "status": "success",
+            "redirect_url": "/marketplace/xendit-checkout/agri-test-batch",
+        }, None
 
-    monkeypatch.setattr(marketplace_routes, "create_payment_session", create_session)
+    monkeypatch.setattr(marketplace_routes, "_start_xendit_checkout", start_checkout)
     app_module.app.config.update(TESTING=True)
 
     with app_module.app.test_client() as client:
@@ -637,20 +614,10 @@ def test_checkout_saves_delivery_address_on_order(monkeypatch):
         )
 
     assert response.status_code == 200
-    assert response.get_json()["status"] == "redirect"
-    assert response.get_json()["checkout_url"] == "https://dev.xen.to/pay-test"
-    update_query, update_params = marketplace_updates[0]
-    assert "delivery_province = ?" in update_query
-    assert update_params[3:8] == (
-        "Leyte",
-        "Palo",
-        "Pawing",
-        "12 Farm Road",
-        "Near the public market",
+    assert response.get_json()["status"] == "success"
+    assert response.get_json()["redirect_url"] == (
+        "/marketplace/xendit-checkout/agri-test-batch"
     )
-    assert "order_status = ?" in update_query
-    assert update_params[1] == "awaiting_payment"
-    assert update_params[9] == "xendit"
     assert len(saved_address_updates) == 1
     assert saved_address_updates[0][1] == (
         "Leyte",
@@ -660,13 +627,7 @@ def test_checkout_saves_delivery_address_on_order(monkeypatch):
         "Near the public market",
         5,
     )
-    assert session_payloads[0]["amount"] == 225
-    assert session_payloads[0]["currency"] == "PHP"
-    assert session_payloads[0]["items"][0]["quantity"] == 5
-    assert session_payloads[0]["items"][0]["category"] == "Agricultural products"
-    assert session_payloads[0]["success_return_url"] == (
-        "https://agri.example/marketplace/my-purchases"
-    )
-    assert session_payloads[0]["cancel_return_url"] == (
-        "https://agri.example/marketplace/my-purchases"
-    )
+    assert checkout_calls[0][0] == [{"listing_id": 3, "quantity": 5}]
+    assert checkout_calls[0][1:3] == ("buyer", 5)
+    assert checkout_calls[0][3]["delivery_province"] == "Leyte"
+    assert checkout_calls[0][4] == [16]

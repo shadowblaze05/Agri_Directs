@@ -49,6 +49,64 @@ def test_legacy_inventory_insert_rejects_invalid_column_names():
         )
 
 
+def test_seller_xendit_account_migration_is_repeatable(tmp_path, monkeypatch):
+    migration = load_migration("f6a4c82d1b09_add_seller_xendit_account_id.py")
+    engine = create_engine(f"sqlite:///{(tmp_path / 'seller-account.db').as_posix()}")
+    with engine.begin() as connection:
+        connection.execute(text("CREATE TABLE users (id INTEGER PRIMARY KEY)"))
+
+        run_upgrade(connection, migration, monkeypatch)
+        run_upgrade(connection, migration, monkeypatch)
+        assert "xendit_seller_account_id" in {
+            column["name"] for column in inspect(connection).get_columns("users")
+        }
+
+        run_downgrade(connection, migration, monkeypatch)
+        assert "xendit_seller_account_id" not in {
+            column["name"] for column in inspect(connection).get_columns("users")
+        }
+
+
+def test_marketplace_payment_route_migration_persists_default_without_overwriting_choice(
+    monkeypatch,
+):
+    migration = load_migration(
+        "d1f6b3a8c204_persist_marketplace_payment_route.py"
+    )
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.execute(text("""
+            CREATE TABLE app_settings (
+                setting_key TEXT PRIMARY KEY,
+                setting_value TEXT NOT NULL
+            )
+        """))
+
+        run_upgrade(connection, migration, monkeypatch)
+        route = connection.execute(
+            text(
+                "SELECT setting_value FROM app_settings "
+                "WHERE setting_key='marketplace_payment_route'"
+            )
+        ).scalar_one()
+        assert route == "seller_direct"
+
+        connection.execute(
+            text(
+                "UPDATE app_settings SET setting_value='platform' "
+                "WHERE setting_key='marketplace_payment_route'"
+            )
+        )
+        run_upgrade(connection, migration, monkeypatch)
+        route = connection.execute(
+            text(
+                "SELECT setting_value FROM app_settings "
+                "WHERE setting_key='marketplace_payment_route'"
+            )
+        ).scalar_one()
+        assert route == "platform"
+
+
 def test_schema_ahead_of_revision_can_upgrade_without_duplicate_columns_or_data_loss(monkeypatch):
     engine = create_engine("sqlite://")
     with engine.begin() as connection:

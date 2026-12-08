@@ -79,7 +79,53 @@ def payment_database():
             currency TEXT,
             received_at TEXT NOT NULL
         );
-        CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT);
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY,
+            username TEXT,
+            xendit_seller_account_id TEXT
+        );
+        CREATE TABLE xendit_seller_finance (
+            user_id INTEGER PRIMARY KEY,
+            shop_name TEXT NOT NULL,
+            account_status TEXT NOT NULL,
+            kyc_status TEXT NOT NULL,
+            account_mode TEXT NOT NULL,
+            payout_details_ciphertext TEXT NOT NULL,
+            payout_last4 TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE xendit_marketplace_payment_groups (
+            id INTEGER PRIMARY KEY,
+            reference_id TEXT UNIQUE NOT NULL,
+            batch_reference_id TEXT NOT NULL,
+            seller_user_id INTEGER NOT NULL,
+            seller_account_id TEXT NOT NULL,
+            order_ids TEXT NOT NULL,
+            amount_minor INTEGER NOT NULL,
+            commission_rate TEXT NOT NULL,
+            commission_amount_minor INTEGER NOT NULL,
+            split_rule_id TEXT,
+            payment_request_id TEXT UNIQUE,
+            payment_id TEXT,
+            checkout_url TEXT,
+            payment_status TEXT NOT NULL,
+            split_status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE xendit_marketplace_payouts (
+            id INTEGER PRIMARY KEY,
+            seller_user_id INTEGER NOT NULL,
+            reference_id TEXT UNIQUE NOT NULL,
+            payout_id TEXT UNIQUE,
+            idempotency_key TEXT NOT NULL UNIQUE,
+            amount_minor INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            failure_code TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
         CREATE TABLE app_settings (
             setting_key TEXT PRIMARY KEY,
             setting_value TEXT NOT NULL
@@ -157,12 +203,12 @@ def test_create_payment_session_uses_server_side_basic_auth(monkeypatch):
     monkeypatch.setattr(xendit_service.requests, "post", post)
 
     result = xendit_service.create_payment_session(
-        "test-secret",
+        "xnd_development_test-secret",
         {"reference_id": "agri-order"},
     )
 
     assert result["payment_session_id"] == "ps-test"
-    assert post.call_args.kwargs["auth"] == ("test-secret", "")
+    assert post.call_args.kwargs["auth"] == ("xnd_development_test-secret", "")
     assert post.call_args.kwargs["timeout"] == 20
     assert post.call_args.kwargs["json"] == {"reference_id": "agri-order"}
 
@@ -186,7 +232,7 @@ def test_payment_session_errors_include_only_safe_validation_fields(monkeypatch)
 
     with pytest.raises(xendit_service.XenditError) as raised:
         xendit_service.create_payment_session(
-            "server-secret",
+            "xnd_development_server-secret",
             {"reference_id": "agri-order"},
         )
 
@@ -214,7 +260,139 @@ def test_create_payment_session_rejects_malformed_checkout_links(monkeypatch):
     monkeypatch.setattr(xendit_service.requests, "post", Mock(return_value=response))
 
     with pytest.raises(xendit_service.XenditError, match="valid hosted checkout link"):
-        xendit_service.create_payment_session("test-secret", {})
+        xendit_service.create_payment_session("xnd_development_test-secret", {})
+
+
+def test_xendit_api_rejects_live_keys_before_network_call(monkeypatch):
+    post = Mock()
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    with pytest.raises(xendit_service.XenditError, match="Test Mode keys"):
+        xendit_service.create_seller_subaccount(
+            "xnd_production_never-use",
+            "Farm Shop",
+            "seller@example.com",
+            "PH",
+        )
+
+    post.assert_not_called()
+
+
+def test_create_seller_subaccount_uses_test_mode_v3_payload(monkeypatch):
+    post = Mock(return_value=Mock(
+        status_code=201,
+        json=Mock(return_value={"id": "test-business-id", "status": "LIVE"}),
+    ))
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    result = xendit_service.create_seller_subaccount(
+        "xnd_development_test-secret",
+        "Farm Shop",
+        "seller@example.com",
+        "PH",
+    )
+
+    assert result["id"] == "test-business-id"
+    assert post.call_args.args[0] == "https://api.xendit.co/v3/accounts"
+    assert post.call_args.kwargs["json"] == {
+        "name": "Farm Shop",
+        "email": "seller@example.com",
+        "identity": {
+            "country_of_incorporation": "PH",
+            "entity_type": "CORPORATION",
+        },
+    }
+
+
+def test_payment_request_routes_to_seller_and_applies_split_rule(monkeypatch):
+    post = Mock(return_value=Mock(
+        status_code=201,
+        json=Mock(return_value={
+            "payment_request_id": "pr-sandbox",
+            "actions": [{
+                "type": "REDIRECT_CUSTOMER",
+                "value": "https://checkout.xendit.co/sandbox",
+            }],
+        }),
+    ))
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    result, checkout_url = xendit_service.create_payment_request(
+        "xnd_development_test-secret",
+        {"reference_id": "agri-reference", "type": "PAY"},
+        "seller-business-id",
+        "splitru-test",
+    )
+
+    assert result["payment_request_id"] == "pr-sandbox"
+    assert checkout_url == "https://checkout.xendit.co/sandbox"
+    assert post.call_args.kwargs["headers"] == {
+        "api-version": "2024-11-11",
+        "for-user-id": "seller-business-id",
+        "with-split-rule": "splitru-test",
+    }
+
+
+def test_platform_payment_request_uses_master_account_without_split(monkeypatch):
+    post = Mock(return_value=Mock(
+        status_code=201,
+        json=Mock(return_value={
+            "payment_request_id": "pr-platform",
+            "actions": [{
+                "type": "REDIRECT_CUSTOMER",
+                "value": "https://checkout.xendit.co/platform",
+            }],
+        }),
+    ))
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    result, checkout_url = xendit_service.create_payment_request(
+        "xnd_development_test-secret",
+        {"reference_id": "agri-platform-reference", "type": "PAY"},
+    )
+
+    assert result["payment_request_id"] == "pr-platform"
+    assert checkout_url == "https://checkout.xendit.co/platform"
+    assert post.call_args.kwargs["headers"] == {"api-version": "2024-11-11"}
+
+
+def test_platform_payment_request_status_and_cancel_use_master_account(monkeypatch):
+    get = Mock(return_value=Mock(status_code=200, json=Mock(return_value={"status": "FAILED"})))
+    post = Mock(return_value=Mock(status_code=200, json=Mock(return_value={"status": "CANCELLED"})))
+    monkeypatch.setattr(xendit_service.requests, "get", get)
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    xendit_service.get_payment_request(
+        "xnd_development_test-secret", "pr-platform", None
+    )
+    xendit_service.cancel_payment_request(
+        "xnd_development_test-secret", "pr-platform", None
+    )
+
+    assert get.call_args.kwargs["headers"] == {"api-version": "2024-11-11"}
+    assert post.call_args.kwargs["headers"] == {"api-version": "2024-11-11"}
+
+
+def test_create_subaccount_payout_uses_idempotent_sandbox_headers(monkeypatch):
+    post = Mock(return_value=Mock(
+        status_code=200,
+        json=Mock(return_value={"payout_id": "po-test", "status": "ACCEPTED"}),
+    ))
+    monkeypatch.setattr(xendit_service.requests, "post", post)
+
+    result = xendit_service.create_subaccount_payout(
+        "xnd_development_test-secret",
+        "seller-business-id",
+        {"reference_id": "payout-reference"},
+        "stable-idempotency-key",
+    )
+
+    assert result["payout_id"] == "po-test"
+    assert post.call_args.kwargs["headers"] == {
+        "api-version": "2025-09-01",
+        "idempotency-key": "stable-idempotency-key",
+        "for-user-id": "seller-business-id",
+    }
 
 
 def test_completed_payment_updates_orders_and_inventory_once(monkeypatch):
@@ -471,6 +649,106 @@ def test_cod_checkout_places_order_without_calling_xendit(monkeypatch):
     assert connection.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize(
+    ("payment_route", "expected_method", "expected_split"),
+    [
+        ("seller_direct", "demo_seller", "DEMO_SELLER_CREDITED"),
+        ("platform_demo", "demo_platform", "PLATFORM_HELD"),
+    ],
+)
+def test_demo_checkout_simulates_selected_flow_without_calling_xendit(
+    monkeypatch, payment_route, expected_method, expected_split
+):
+    connection = payment_database()
+    connection.execute(
+        "INSERT INTO users(id, username) VALUES (1, 'seller'), (2, 'buyer')"
+    )
+    connection.execute(
+        """INSERT INTO marketplace(
+               id, user_id, username, commodity_id, commodity_name, amount, price,
+               unit, listing_date, expiry_date, description, location, main_image,
+               listing_type, available_date, order_status, payment_method, status
+           ) VALUES (
+               3, 1, 'seller', 8, 'Tomatoes', 5, 12.5, 'kg',
+               '2026-11-20', NULL, 'Fresh', 'Palo', NULL,
+               'standard', NULL, 'available', NULL, 'available'
+           )"""
+    )
+    connection.execute(
+        """INSERT INTO cart(id, user_id, listing_id, quantity, added_date)
+           VALUES (16, 2, 3, 2, '2026-11-20')"""
+    )
+    connection.executemany(
+        "INSERT INTO app_settings(setting_key, setting_value) VALUES (?, ?)",
+        [
+            ("online_payments_enabled", "1"),
+            ("marketplace_payment_route", payment_route),
+        ],
+    )
+    connection.commit()
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "get_active_user_role",
+        lambda username: "buyer" if username == "buyer" else None,
+    )
+    monkeypatch.setattr(
+        marketplace_routes,
+        "create_payment_request",
+        lambda *_args, **_kwargs: pytest.fail("demo checkout must not call Xendit"),
+    )
+    monkeypatch.setitem(app_module.app.config, "PAYMENT_PROVIDER_MODE", "demo")
+    app_module.app.config.update(TESTING=True)
+
+    with app_module.app.test_client() as client:
+        with client.session_transaction() as browser_session:
+            browser_session["user"] = "buyer"
+        response = client.post(
+            "/marketplace/cart/checkout",
+            json={
+                "delivery_province": "Leyte",
+                "delivery_city": "Palo",
+                "delivery_barangay": "Pawing",
+                "delivery_street": "12 Farm Road",
+                "payment_method": "xendit",
+            },
+        )
+        assert response.status_code == 200
+        checkout_url = response.get_json()["redirect_url"]
+        checkout_page = client.get(checkout_url)
+        assert checkout_page.status_code == 200
+        assert b"DEMO ONLY" in checkout_page.data
+        completed = client.post(checkout_url, data={"action": "complete"})
+        assert completed.status_code == 302
+
+    order = connection.execute(
+        """SELECT payment_method, order_status FROM marketplace
+           WHERE buyer_username = 'buyer'"""
+    ).fetchone()
+    assert tuple(order) == (expected_method, "to_pay")
+    buyer_inventory = connection.execute(
+        "SELECT quantity FROM inventory WHERE farmer = 'buyer'"
+    ).fetchone()
+    assert buyer_inventory["quantity"] == 2
+    assert connection.execute(
+        "SELECT COUNT(*) FROM notifications WHERE username = 'seller'"
+    ).fetchone()[0] == 1
+    group = connection.execute(
+        """SELECT payment_status, split_status, seller_account_id
+           FROM xendit_marketplace_payment_groups"""
+    ).fetchone()
+    assert group["payment_status"] == "DEMO_SUCCEEDED"
+    assert group["split_status"] == expected_split
+    if expected_method == "demo_platform":
+        assert group["seller_account_id"] == "demo-platform"
+    else:
+        assert group["seller_account_id"] == "demo-seller-1"
+
+
 def test_checkout_rejects_online_payment_when_admin_has_disabled_it(monkeypatch):
     connection = payment_database()
     connection.execute(
@@ -513,6 +791,108 @@ def test_checkout_rejects_online_payment_when_admin_has_disabled_it(monkeypatch)
     assert response.get_json()["error"] == "This feature is currently not available."
 
 
+@pytest.mark.parametrize(
+    ("master_account_id", "stored_account_id"),
+    [
+        ("master-test-business", "master-test-business"),
+        ("", "platform"),
+    ],
+)
+def test_platform_route_works_with_or_without_master_account_id(
+    monkeypatch, master_account_id, stored_account_id
+):
+    connection = payment_database()
+    connection.execute(
+        "INSERT INTO users(id, username) VALUES (1, 'seller'), (2, 'buyer')"
+    )
+    connection.execute(
+        """INSERT INTO marketplace(
+               id, user_id, username, commodity_id, commodity_name, amount, price,
+               unit, listing_date, expiry_date, description, location, main_image,
+               listing_type, available_date, order_status, payment_method, status
+           ) VALUES (
+               3, 1, 'seller', 8, 'Tomatoes', 5, 12.5, 'kg',
+               '2026-11-20', NULL, 'Fresh', 'Palo', NULL,
+               'standard', NULL, 'available', NULL, 'available'
+           )"""
+    )
+    connection.execute(
+        """INSERT INTO cart(id, user_id, listing_id, quantity, added_date)
+           VALUES (16, 2, 3, 2, '2026-11-20')"""
+    )
+    connection.execute(
+        "INSERT INTO app_settings(setting_key, setting_value) VALUES "
+        "('online_payments_enabled', '1'), ('marketplace_payment_route', 'platform')"
+    )
+    connection.commit()
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "get_active_user_role",
+        lambda username: "buyer" if username == "buyer" else None,
+    )
+    create_request = Mock(return_value=(
+        {"payment_request_id": "pr-platform-test"},
+        "https://checkout.xendit.co/platform-test",
+    ))
+    monkeypatch.setattr(marketplace_routes, "create_payment_request", create_request)
+    monkeypatch.setitem(app_module.app.config, "PAYMENT_PROVIDER_MODE", "xendit")
+    monkeypatch.setitem(
+        app_module.app.config, "XENDIT_SECRET_KEY", "xnd_development_test-secret"
+    )
+    monkeypatch.setitem(
+        app_module.app.config, "XENDIT_MASTER_ACCOUNT_ID", master_account_id
+    )
+    app_module.app.config.update(TESTING=True)
+
+    with app_module.app.test_client() as client:
+        with client.session_transaction() as browser_session:
+            browser_session["user"] = "buyer"
+        response = client.post(
+            "/marketplace/cart/checkout",
+            json={
+                "delivery_province": "Leyte",
+                "delivery_city": "Palo",
+                "delivery_barangay": "Pawing",
+                "delivery_street": "12 Farm Road",
+                "payment_method": "xendit",
+            },
+        )
+        assert response.status_code == 200
+        checkout_url = response.get_json()["redirect_url"]
+        checkout_page = client.get(checkout_url)
+
+    assert checkout_page.status_code == 200
+    assert b"Pay Agri-Direct in Test Mode" in checkout_page.data
+    create_request.assert_called_once()
+    assert create_request.call_args.args[2:] == (None, None)
+    group = connection.execute(
+        """SELECT seller_account_id, payment_status,
+                  split_status, commission_amount_minor, payment_request_id
+           FROM xendit_marketplace_payment_groups"""
+    ).fetchone()
+    assert tuple(group) == (
+        stored_account_id,
+        "PENDING",
+        "PLATFORM_PENDING_SETTLEMENT",
+        0,
+        "pr-platform-test",
+    )
+    order = connection.execute(
+        """SELECT payment_method, order_status, xendit_checkout_url
+           FROM marketplace WHERE buyer_username = 'buyer'"""
+    ).fetchone()
+    assert tuple(order) == (
+        "xendit_platform",
+        "awaiting_payment",
+        "https://checkout.xendit.co/platform-test",
+    )
+
+
 def test_webhook_rejects_invalid_callback_token_without_database_access(monkeypatch):
     monkeypatch.setitem(app_module.app.config, "XENDIT_WEBHOOK_TOKEN", "expected-token")
     monkeypatch.setattr(
@@ -530,3 +910,269 @@ def test_webhook_rejects_invalid_callback_token_without_database_access(monkeypa
         )
 
     assert response.status_code == 401
+
+
+def insert_marketplace_payment_group(connection, **overrides):
+    values = {
+        "reference_id": "agri-test-reference",
+        "batch_reference_id": "agri-test-batch",
+        "seller_user_id": 4,
+        "seller_account_id": "seller-business-id",
+        "order_ids": "10",
+        "amount_minor": 3000,
+        "commission_rate": "10.00",
+        "commission_amount_minor": 300,
+        "split_rule_id": "splitru-test",
+        "payment_request_id": "pr-test-request",
+        "payment_id": None,
+        "checkout_url": "https://checkout.xendit.co/test",
+        "payment_status": "PENDING",
+        "split_status": "PENDING",
+        "created_at": "2026-11-20T10:00:00+00:00",
+        "updated_at": "2026-11-20T10:00:00+00:00",
+    }
+    values.update(overrides)
+    columns = ", ".join(values)
+    placeholders = ", ".join("?" for _ in values)
+    connection.execute(
+        f"INSERT INTO xendit_marketplace_payment_groups ({columns}) "
+        f"VALUES ({placeholders})",
+        tuple(values.values()),
+    )
+    connection.commit()
+
+
+def test_payment_request_webhook_fulfills_once_and_checks_seller_account(monkeypatch):
+    connection = payment_database()
+    insert_pending_order(connection)
+    insert_marketplace_payment_group(connection)
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+    payload = {
+        "reference_id": "agri-test-reference",
+        "payment_request_id": "pr-test-request",
+        "payment_id": "py-test",
+        "business_id": "seller-business-id",
+        "request_amount": 30,
+        "currency": "PHP",
+        "status": "SUCCEEDED",
+    }
+
+    with app_module.app.app_context():
+        assert marketplace_routes._process_xendit_payment_request_event(
+            "payment.capture", payload
+        ) == "paid"
+        assert marketplace_routes._process_xendit_payment_request_event(
+            "payment.capture", payload
+        ) == "already_processed"
+
+    group = connection.execute(
+        "SELECT payment_status, payment_id FROM xendit_marketplace_payment_groups"
+    ).fetchone()
+    assert tuple(group) == ("SUCCEEDED", "py-test")
+    assert connection.execute(
+        "SELECT order_status FROM marketplace WHERE id = 10"
+    ).fetchone()["order_status"] == "to_pay"
+    assert connection.execute(
+        "SELECT quantity FROM inventory WHERE farmer = 'buyer'"
+    ).fetchone()["quantity"] == 2
+    assert connection.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize(
+    ("master_account_id", "stored_account_id", "business_id", "expected_result"),
+    [
+        (
+            "master-test-business",
+            "master-test-business",
+            "master-test-business",
+            "paid",
+        ),
+        ("", "platform", "platform-business-from-key", "paid"),
+        (
+            "master-test-business",
+            "master-test-business",
+            "different-business",
+            "request_mismatch",
+        ),
+    ],
+)
+def test_platform_payment_webhook_checks_platform_account_without_seller_credit(
+    monkeypatch, master_account_id, stored_account_id, business_id, expected_result
+):
+    connection = payment_database()
+    insert_pending_order(
+        connection,
+        xendit_reference_id="agri-platform-test-reference",
+        xendit_session_id="pr-platform",
+        payment_method="xendit_platform",
+    )
+    insert_marketplace_payment_group(
+        connection,
+        reference_id="agri-platform-test-reference",
+        seller_account_id=stored_account_id,
+        payment_request_id="pr-platform",
+        payment_id=None,
+        split_rule_id=None,
+        commission_amount_minor=0,
+        commission_rate="0.00",
+        split_status="PLATFORM_PENDING_SETTLEMENT",
+    )
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+    monkeypatch.setitem(
+        app_module.app.config, "XENDIT_MASTER_ACCOUNT_ID", master_account_id
+    )
+    monkeypatch.setitem(app_module.app.config, "XENDIT_CURRENCY", "PHP")
+    payload = {
+        "reference_id": "agri-platform-test-reference",
+        "payment_request_id": "pr-platform",
+        "payment_id": "py-platform",
+        "business_id": business_id,
+        "request_amount": 30,
+        "currency": "PHP",
+        "status": "SUCCEEDED",
+    }
+
+    with app_module.app.app_context():
+        assert marketplace_routes._process_xendit_payment_request_event(
+            "payment.capture", payload
+        ) == expected_result
+
+    group = connection.execute(
+        "SELECT payment_status, split_status FROM xendit_marketplace_payment_groups"
+    ).fetchone()
+    expected_status = (
+        "SUCCEEDED" if expected_result == "paid" else "PENDING"
+    )
+    assert tuple(group) == (expected_status, "PLATFORM_PENDING_SETTLEMENT")
+    order = connection.execute(
+        "SELECT order_status, payment_method FROM marketplace WHERE id = 10"
+    ).fetchone()
+    expected_order_status = "to_pay" if expected_result == "paid" else "awaiting_payment"
+    assert tuple(order) == (expected_order_status, "xendit_platform")
+
+
+def test_payment_request_webhook_rejects_seller_or_amount_mismatch(monkeypatch):
+    connection = payment_database()
+    insert_pending_order(connection)
+    insert_marketplace_payment_group(connection)
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+
+    with app_module.app.app_context():
+        assert marketplace_routes._process_xendit_payment_request_event(
+            "payment.capture",
+            {
+                "reference_id": "agri-test-reference",
+                "payment_request_id": "pr-test-request",
+                "business_id": "another-seller",
+                "request_amount": 30,
+                "currency": "PHP",
+                "status": "SUCCEEDED",
+            },
+        ) == "request_mismatch"
+        assert marketplace_routes._process_xendit_payment_request_event(
+            "payment.capture",
+            {
+                "reference_id": "agri-test-reference",
+                "payment_request_id": "pr-test-request",
+                "business_id": "seller-business-id",
+                "request_amount": 29,
+                "currency": "PHP",
+                "status": "SUCCEEDED",
+            },
+        ) == "amount_mismatch"
+
+    assert connection.execute(
+        "SELECT payment_status FROM xendit_marketplace_payment_groups"
+    ).fetchone()["payment_status"] == "PENDING"
+    assert connection.execute(
+        "SELECT order_status FROM marketplace WHERE id = 10"
+    ).fetchone()["order_status"] == "awaiting_payment"
+
+
+def test_checkout_saves_seller_routed_payment_request_and_commission(monkeypatch):
+    connection = payment_database()
+    connection.execute(
+        """INSERT INTO users(id, username, xendit_seller_account_id)
+           VALUES (4, 'seller', 'seller-business-id')"""
+    )
+    connection.execute(
+        """INSERT INTO xendit_seller_finance(
+               user_id, shop_name, account_status, kyc_status, account_mode,
+               payout_details_ciphertext, payout_last4, created_at, updated_at
+           ) VALUES (4, 'Farm Shop', 'LIVE', 'TEST_MODE', 'test',
+                     'encrypted', '1234', 'now', 'now')"""
+    )
+    connection.execute(
+        """INSERT INTO app_settings(setting_key, setting_value)
+           VALUES ('xendit_commission_percent', '5.00'),
+                  ('xendit_split_rule_id', 'splitru-test')"""
+    )
+    connection.execute(
+        """INSERT INTO marketplace(
+               id, user_id, username, commodity_id, commodity_name, amount,
+               price, unit, listing_date, expiry_date, description, location,
+               main_image, listing_type, available_date, status, order_status
+           ) VALUES (3, 4, 'seller', 9, 'Tomatoes', 3, 10, 'kg',
+                     '2026-11-20', NULL, 'Fresh', 'Farm', NULL,
+                     'standard', NULL, 'available', 'available')"""
+    )
+    connection.commit()
+    monkeypatch.setattr(
+        marketplace_routes,
+        "get_db",
+        lambda: SharedSQLiteConnection(connection),
+    )
+    monkeypatch.setitem(
+        app_module.app.config, "XENDIT_SECRET_KEY", "xnd_development_test-secret"
+    )
+    monkeypatch.setitem(
+        app_module.app.config, "XENDIT_MASTER_ACCOUNT_ID", "master-business-id"
+    )
+    monkeypatch.setitem(app_module.app.config, "APP_BASE_URL", "https://agri.example")
+    request_calls = []
+
+    def create_request(_secret, payload, seller_account_id, split_rule_id):
+        request_calls.append((payload, seller_account_id, split_rule_id))
+        return {"payment_request_id": "pr-created"}, "https://checkout.xendit.co/test"
+
+    monkeypatch.setattr(marketplace_routes, "create_payment_request", create_request)
+
+    with app_module.app.test_request_context("/"):
+        result, error = marketplace_routes._start_xendit_checkout(
+            [{"listing_id": 3, "quantity": 3}],
+            "buyer",
+            8,
+            {
+                "delivery_province": "Leyte",
+                "delivery_city": "Palo",
+                "delivery_barangay": "Pawing",
+                "delivery_street": "Farm Road",
+                "delivery_landmark": None,
+            },
+        )
+
+    assert error is None
+    assert result["status"] == "success"
+    payload, seller_account_id, split_rule_id = request_calls[0]
+    assert payload["request_amount"] == 30
+    assert payload["channel_code"] == "GCASH"
+    assert seller_account_id == "seller-business-id"
+    assert split_rule_id == "splitru-test"
+    group = connection.execute(
+        """SELECT amount_minor, commission_amount_minor, split_status,
+                  payment_request_id
+           FROM xendit_marketplace_payment_groups"""
+    ).fetchone()
+    assert tuple(group) == (3000, 150, "PENDING", "pr-created")

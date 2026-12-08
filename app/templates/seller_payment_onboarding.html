@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seller sandbox payments | Agri-Direct</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="bg-light">
+  <main class="container py-5" style="max-width: 860px">
+    <a href="{{ url_for('marketplace') }}" class="text-decoration-none">&larr; Marketplace</a>
+    <h1 class="h3 mt-3">Seller sandbox payment setup</h1>
+    <p class="text-muted">Create a Test Mode XenPlatform sub-account and securely save the payout destination for simulated cash-outs.</p>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+      <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    {% if demo_mode %}
+    <div class="alert alert-warning" role="alert">
+      <strong>Demo mode:</strong> seller onboarding and payouts are placeholders. No Xendit account is created,
+      no payout details are collected, and no money is transferred.
+    </div>
+    <section class="card border-0 shadow-sm">
+      <div class="card-body">
+        <h2 class="h5">No provider setup required for the demo</h2>
+        <p class="text-muted">You can demonstrate listings and simulated buyer-to-seller orders without XenPlatform approval. Buyer-to-platform demo orders are recorded as platform-held examples only; seller settlement is not implemented.</p>
+        <a class="btn btn-success" href="{{ url_for('seller_earnings') }}">View simulated seller earnings</a>
+      </div>
+    </section>
+    {% else %}
+    <div class="alert alert-warning">
+      <strong>Test Mode only:</strong> Xendit Test Mode sub-accounts report <code>LIVE</code>, but that is not KYC approval and they can never receive real money.
+      GCash wallet details are encrypted before they are stored by Agri-Direct. Use sandbox test details only.
+    </div>
+
+    {% if finance and user['xendit_seller_account_id'] %}
+    <section class="card border-0 shadow-sm">
+      <div class="card-body">
+        <h2 class="h5">XenPlatform account already recorded</h2>
+        <dl class="row mb-0">
+          <dt class="col-sm-4">Shop</dt><dd class="col-sm-8">{{ finance['shop_name'] }}</dd>
+          <dt class="col-sm-4">Account status</dt><dd class="col-sm-8">{{ finance['account_status'] }}</dd>
+          <dt class="col-sm-4">Verification</dt><dd class="col-sm-8">{{ finance['kyc_status'] }}</dd>
+          <dt class="col-sm-4">Saved payout destination</dt>
+          <dd class="col-sm-8">{% if finance['payout_last4'] %}Ending in {{ finance['payout_last4'] }}{% else %}Not saved; enter a new destination below{% endif %}</dd>
+        </dl>
+        <p class="small text-muted mt-3 mb-0">To prevent duplicate Xendit accounts, account creation cannot be repeated from this form. If creation is unresolved, ask an administrator to reconcile it in the Xendit Test Mode dashboard.</p>
+        <a class="btn btn-success mt-3" href="{{ url_for('seller_earnings') }}">View seller earnings</a>
+      </div>
+    </section>
+    <form method="post" class="card border-0 shadow-sm mt-4">
+      <div class="card-body">
+        <h2 class="h5">{{ 'Update' if finance['payout_last4'] else 'Add' }} sandbox GCash wallet</h2>
+        <p class="small text-muted">Save or replace your payout destination. This will not create another Xendit seller account.</p>
+        <div class="mb-3">
+          <label class="form-label" for="account_holder_name">Name registered to GCash</label>
+          <input class="form-control" id="account_holder_name" name="account_holder_name" required maxlength="100" autocomplete="off">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="gcash_number">GCash mobile number</label>
+          <input class="form-control" id="gcash_number" name="gcash_number" required inputmode="tel" pattern="(09[0-9]{9}|\+639[0-9]{9})" minlength="11" maxlength="13" autocomplete="off" placeholder="09XXXXXXXXX">
+          <div class="form-text">Enter a Philippine number as 09XXXXXXXXX or +639XXXXXXXXX. Use Xendit's sandbox test details only.</div>
+        </div>
+        <h3 class="h6 mt-4">Recipient address for the payout</h3>
+        <div class="mb-3">
+          <label class="form-label" for="street">Street address</label>
+          <input class="form-control" id="street" name="street" required maxlength="255" autocomplete="street-address">
+        </div>
+        <div class="row">
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="city">City</label>
+            <input class="form-control" id="city" name="city" required maxlength="255" autocomplete="address-level2">
+          </div>
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="province">Province</label>
+            <input class="form-control" id="province" name="province" required maxlength="255" autocomplete="address-level1">
+          </div>
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="postal_code">Postal code</label>
+            <input class="form-control" id="postal_code" name="postal_code" required maxlength="20" autocomplete="postal-code">
+          </div>
+        </div>
+        <button class="btn btn-success" type="submit">Save GCash wallet</button>
+      </div>
+    </form>
+    {% elif finance or user['xendit_seller_account_id'] %}
+    <section class="card border-0 shadow-sm">
+      <div class="card-body">
+        <h2 class="h5">XenPlatform account needs reconciliation</h2>
+        <p class="text-muted mb-0">An account is already linked or being reconciled, but its payout profile is incomplete. Contact an administrator before retrying account setup.</p>
+      </div>
+    </section>
+    {% else %}
+    <form method="post" class="card border-0 shadow-sm">
+      <div class="card-body">
+        <h2 class="h5">Seller and store</h2>
+        <div class="mb-3">
+          <label class="form-label" for="shop_name">Shop name</label>
+          <input class="form-control" id="shop_name" name="shop_name" required minlength="2" maxlength="100">
+        </div>
+        <p class="small text-muted">Xendit account email: {{ user['email'] }}</p>
+        <p class="small text-muted">The Test Mode API requires a corporation entity type. Live onboarding has different legal-entity and verification requirements.</p>
+
+        <h2 class="h5 mt-4">Sandbox GCash payout destination</h2>
+        <div class="mb-3">
+          <label class="form-label" for="account_holder_name">Name registered to GCash</label>
+          <input class="form-control" id="account_holder_name" name="account_holder_name" required maxlength="100" autocomplete="off">
+        </div>
+        <div class="mb-3">
+          <label class="form-label" for="gcash_number">GCash mobile number</label>
+          <input class="form-control" id="gcash_number" name="gcash_number" required inputmode="tel" pattern="(09[0-9]{9}|\+639[0-9]{9})" minlength="11" maxlength="13" autocomplete="off" placeholder="09XXXXXXXXX">
+          <div class="form-text">Enter a Philippine number as 09XXXXXXXXX or +639XXXXXXXXX. Use Xendit's sandbox test details only.</div>
+        </div>
+        <h3 class="h6 mt-4">Recipient address for the payout</h3>
+        <div class="mb-3">
+          <label class="form-label" for="street">Street address</label>
+          <input class="form-control" id="street" name="street" required maxlength="255" autocomplete="street-address">
+        </div>
+        <div class="row">
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="city">City</label>
+            <input class="form-control" id="city" name="city" required maxlength="255" autocomplete="address-level2">
+          </div>
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="province">Province</label>
+            <input class="form-control" id="province" name="province" required maxlength="255" autocomplete="address-level1">
+          </div>
+          <div class="col-md-4 mb-3">
+            <label class="form-label" for="postal_code">Postal code</label>
+            <input class="form-control" id="postal_code" name="postal_code" required maxlength="20" autocomplete="postal-code">
+          </div>
+        </div>
+        <button class="btn btn-success" type="submit">Create sandbox seller account</button>
+      </div>
+    </form>
+    {% endif %}
+    {% endif %}
+  </main>
+</body>
+</html>

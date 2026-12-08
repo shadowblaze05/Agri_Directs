@@ -426,7 +426,7 @@
                             <div class="col">
                                 <h2 class="h6 mb-1">{{ item['commodity_name'] }}</h2>
                                 <p class="text-muted small mb-1">
-                                    <i class="fas fa-user"></i> {{ item['seller_name'] }}
+                                    <i class="fas fa-user"></i> Seller: {{ item['seller_name'] }}
                                 </p>
                                 <p class="text-muted small mb-0">
                                     ₱{{ "%.2f"|format(item['price']) }} per {{ item['unit'] or 'kg' }}
@@ -478,7 +478,20 @@
                                 <legend class="form-label fw-semibold">Payment method</legend>
                                 <div class="form-check">
                                     <input class="form-check-input" type="radio" name="payment_method" id="paymentOnline" value="xendit" {% if online_payment_enabled %}checked{% endif %}>
-                                    <label class="form-check-label" for="paymentOnline">Online payment <small class="text-muted">(Xendit{% if not online_payment_enabled %} - currently unavailable{% endif %})</small></label>
+                                    <label class="form-check-label" for="paymentOnline">
+                                        Online payment
+                                        <small class="text-muted">
+                                            {% if demo_payment_mode and payment_route == 'platform' %}
+                                            (DEMO: Buyer → Platform; no real payment)
+                                            {% elif demo_payment_mode %}
+                                            (DEMO: Buyer → Seller; no real payment)
+                                            {% elif payment_route == 'platform' %}
+                                            (Xendit Test Mode: payment to platform)
+                                            {% else %}
+                                            (Xendit Test Mode{% if not online_payment_enabled %} - currently unavailable{% endif %})
+                                            {% endif %}
+                                        </small>
+                                    </label>
                                 </div>
                                 <div class="form-check">
                                     <input class="form-check-input" type="radio" name="payment_method" id="paymentCod" value="cod" {% if not online_payment_enabled %}checked{% endif %}>
@@ -492,7 +505,15 @@
                         <a href="/marketplace" class="btn btn-outline-success w-100 mt-2">
                             <i class="fas fa-arrow-left"></i> Continue Shopping
                         </a>
-                        <p class="checkout-note mt-3 mb-0"><i class="fas fa-info-circle me-1"></i>Online orders are confirmed after Xendit notifies Agri-Direct. COD orders are paid to the seller on delivery.</p>
+                        <p class="checkout-note mt-3 mb-0"><i class="fas fa-info-circle me-1"></i>
+                            {% if demo_payment_mode %}
+                            Demo mode only changes sample order states. No money is collected, held, or transferred; buyer-to-platform demo is not escrow or seller settlement.
+                            {% elif payment_route == 'platform' %}
+                            Xendit Test Mode sends sandbox payments to the platform/master account. Seller settlement is not included in this flow.
+                            {% else %}
+                            Xendit Test Mode handles seller-direct checkout. COD orders are paid to the seller on delivery.
+                            {% endif %}
+                        </p>
                     </div>
                 </div>
             </div>
@@ -591,19 +612,28 @@
                 },
                 body: JSON.stringify(deliveryAddress)
             })
-            .then(response => response.json())
+            .then(async response => {
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) {
+                    throw new Error(
+                        data.error || data.message || 'Unable to start checkout. Please try again.'
+                    );
+                }
+                return data;
+            })
             .then(data => {
                 if (data.checkout_url) {
                     window.location.assign(data.checkout_url);
                 } else if (data.redirect_url) {
-                    alert(data.message);
                     window.location.assign(data.redirect_url);
                 } else {
-                    alert('Error: ' + data.error);
+                    alert(data.error || data.message || 'The checkout response was incomplete.');
                 }
             })
             .catch(error => {
-                alert('Error: ' + error);
+                alert(error instanceof Error
+                    ? error.message
+                    : 'Unable to start checkout. Please try again.');
             });
         }
 

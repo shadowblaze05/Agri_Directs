@@ -116,7 +116,12 @@ def create_app(config_overrides=None):
     def enforce_same_origin_mutations():
         if request.method not in {"POST", "PUT", "PATCH", "DELETE"}:
             return None
-        if request.endpoint == "xendit_payment_webhook":
+        if request.endpoint in {
+            "xendit_payment_webhook",
+            "xendit_split_webhook",
+            "xendit_payout_webhook",
+            "xendit_account_verification_webhook",
+        }:
             return None
         if not app.config["CSRF_ENFORCE_ORIGIN"]:
             return None

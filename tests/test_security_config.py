@@ -37,6 +37,13 @@ def test_production_configuration_accepts_secure_values():
     validate_security_config(production_config())
 
 
+def test_production_configuration_rejects_demo_payment_mode():
+    with pytest.raises(RuntimeError, match="only allowed in development or testing"):
+        validate_security_config(
+            production_config(PAYMENT_PROVIDER_MODE="demo")
+        )
+
+
 @pytest.mark.parametrize(
     ("setting", "value"),
     [

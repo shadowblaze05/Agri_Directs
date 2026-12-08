@@ -80,6 +80,16 @@ def _application(tmp_path):
                     id INTEGER PRIMARY KEY, user_id INTEGER, quantity INTEGER
                 )
             """))
+            connection.execute(text("""
+                CREATE TABLE app_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT NOT NULL
+                )
+            """))
+            connection.execute(text(
+                "INSERT INTO app_settings (setting_key, setting_value) "
+                "VALUES ('marketplace_payment_route', 'platform')"
+            ))
             connection.execute(text(
                 "INSERT INTO users (id, username, role) VALUES "
                 "(1, 'admin', 'admin'), (2, 'seller', 'user')"

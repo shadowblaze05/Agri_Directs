@@ -121,7 +121,7 @@ def test_erd_reconciliation_is_the_single_alembic_head():
     config = Config()
     config.set_main_option("script_location", str(ROOT / "migrations"))
     heads = ScriptDirectory.from_config(config).get_heads()
-    assert heads == ["f84c2a7d1e90"]
+    assert heads == ["d1f6b3a8c204"]
 
 
 def test_location_schema_upgrade_repairs_integer_flag_and_non_cascading_fk(monkeypatch):

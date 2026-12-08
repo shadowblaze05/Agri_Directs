@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marketplace finance | Agri-Direct Admin</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='admin.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}">
+</head>
+<body class="admin-page">
+  <nav class="navbar navbar-dark admin-navbar px-4 py-3">
+    <a class="navbar-brand fw-bold" href="{{ url_for('admin') }}">Agri-Direct / Admin</a>
+    <a href="{{ url_for('admin') }}" class="btn btn-outline-light btn-sm">Overview</a>
+  </nav>
+  <main class="container-fluid container-xxl py-4">
+    <a class="breadcrumb-link" href="{{ url_for('admin') }}">Admin Console</a>
+    <div class="page-heading mt-2 mb-4">
+      <h1 class="h3 mb-1">Marketplace finance</h1>
+      <p class="text-muted mb-0">Manage marketplace commissions and monitor provider or demo seller payments and payouts.</p>
+    </div>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% for category, message in messages %}
+      <div class="alert alert-{{ category }}" role="alert">{{ message }}</div>
+      {% endfor %}
+    {% endwith %}
+
+    {% if demo_mode %}
+    <div class="alert alert-warning" role="alert">
+      Demo payment and payout entries are simulations only. They are not provider confirmations and do not represent money held or transferred.
+    </div>
+    {% endif %}
+
+    <div class="alert alert-warning">
+      <strong>Test Mode locked:</strong> this integration rejects non-Test API keys. A Test Mode sub-account's <code>LIVE</code> status does not mean Xendit verified it.
+      Master Business ID: {% if master_account_configured %}<span class="text-success">configured</span>{% else %}<span class="text-danger">not configured</span>{% endif %} (optional for Buyer → Platform checkout).
+    </div>
+
+    <section class="card shadow-sm border-0 mb-4">
+      <div class="card-body">
+        <h2 class="h5">Platform commission</h2>
+        <p class="small text-muted">The current rate is snapshotted for future checkouts. Existing payment requests keep their original split rule.</p>
+        <form method="post" action="{{ url_for('update_marketplace_commission') }}" class="row g-2 align-items-end">
+          <div class="col-sm-4 col-md-3">
+            <label class="form-label" for="commission-percent">Commission (%)</label>
+            <input class="form-control" id="commission-percent" name="commission_percent" type="number" min="0" max="99.99" step="0.01" value="{{ commission_percent }}" required>
+          </div>
+          <div class="col-auto"><button type="submit" class="btn btn-success">Save for new checkouts</button></div>
+        </form>
+      </div>
+    </section>
+
+    <div class="row g-3 mb-4">
+      <div class="col-sm-6 col-lg-4"><div class="card h-100"><div class="card-body">
+        <div class="small text-muted">{{ 'Confirmed/simulated commission' if demo_mode else 'Commission split confirmed' }}</div><div class="fs-3 fw-bold">PHP {{ '%.2f'|format(commission_total / 100) }}</div>
+      </div></div></div>
+      <div class="col-sm-6 col-lg-4"><div class="card h-100"><div class="card-body">
+        <div class="small text-muted">Sellers connected</div><div class="fs-3 fw-bold">{{ sellers|length }}</div>
+      </div></div></div>
+      <div class="col-sm-6 col-lg-4"><div class="card h-100"><div class="card-body">
+        <div class="small text-muted">Provider mode</div><div class="fs-3 fw-bold text-success">TEST</div>
+      </div></div></div>
+    </div>
+
+    <section class="card shadow-sm border-0 mb-4">
+      <div class="card-body">
+        <h2 class="h5">Sellers</h2>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Seller</th><th>Shop</th><th>Xendit account</th><th>Account status</th><th>KYC</th><th>Payout destination</th><th>Orders</th><th>Commission</th><th>Reconciliation</th></tr></thead>
+            <tbody>
+              {% for seller in sellers %}
+              <tr>
+                <td>{{ seller['username'] }}<div class="small text-muted">{{ seller['email'] or '' }}</div></td>
+                <td>{{ seller['shop_name'] or 'Onboarding incomplete' }}</td>
+                <td class="font-monospace small">{{ seller['xendit_seller_account_id'] or 'Not created' }}</td>
+                <td>{{ seller['account_status'] or 'Not created' }}</td>
+                <td>{{ seller['kyc_status'] or 'Not verified' }}</td>
+                <td>
+                  {% if seller['payout_last4'] %}Ending {{ seller['payout_last4'] }}{% else %}Not saved{% endif %}
+                  {% if is_superadmin and seller['account_status'] == 'CREATION_FAILED' and not seller['xendit_seller_account_id'] %}
+                  <form method="post" action="{{ url_for('reset_seller_payout_profile') }}" class="mt-2">
+                    <input type="hidden" name="seller_user_id" value="{{ seller['id'] }}">
+                    <div class="form-check mb-2">
+                      <input class="form-check-input" type="checkbox" id="confirm-failed-setup-reset-{{ seller['id'] }}" name="confirm_reset" value="yes" required>
+                      <label class="form-check-label small" for="confirm-failed-setup-reset-{{ seller['id'] }}">Clear failed setup</label>
+                    </div>
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Clear failed setup</button>
+                    <div class="form-text">Seller can retry onboarding. Setup is cleared only if there is no payment or payout history.</div>
+                  </form>
+                  {% elif is_superadmin and seller['has_payout_profile'] and seller['xendit_seller_account_id'] %}
+                  <form method="post" action="{{ url_for('reset_seller_payout_profile') }}" class="mt-2">
+                    <input type="hidden" name="seller_user_id" value="{{ seller['id'] }}">
+                    <div class="form-check mb-2">
+                      <input class="form-check-input" type="checkbox" id="confirm-payout-reset-{{ seller['id'] }}" name="confirm_reset" value="yes" required>
+                      <label class="form-check-label small" for="confirm-payout-reset-{{ seller['id'] }}">Remove saved payout destination</label>
+                    </div>
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Reset payout details</button>
+                    <div class="form-text">Seller account and payment history are preserved; seller can enter a new destination.</div>
+                  </form>
+                  {% endif %}
+                </td>
+                <td>{{ seller['order_count'] }}</td>
+                <td>PHP {{ '%.2f'|format(seller['commission_minor'] / 100) }}</td>
+                <td>
+                  {% if seller['account_status'] == 'CREATION_REQUIRES_RECONCILIATION' and not seller['xendit_seller_account_id'] %}
+                  <div class="small text-warning mb-2">Check Xendit Test Mode for this seller before choosing an action.</div>
+                  <form method="post" action="{{ url_for('reconcile_seller_account') }}" class="mb-3">
+                    <input type="hidden" name="seller_user_id" value="{{ seller['id'] }}">
+                    <input type="hidden" name="resolution" value="link">
+                    <label class="form-label small mb-1" for="xendit-account-{{ seller['id'] }}">Link an account found in Test Mode</label>
+                    <input class="form-control form-control-sm mb-2" id="xendit-account-{{ seller['id'] }}" name="xendit_account_id" maxlength="128" placeholder="Xendit Business ID" required>
+                    <div class="form-check mb-2">
+                      <input class="form-check-input" type="checkbox" id="confirm-link-{{ seller['id'] }}" name="confirm_test_mode_link" value="yes" required>
+                      <label class="form-check-label small" for="confirm-link-{{ seller['id'] }}">Verified the ID, seller email/shop, and LIVE status in Test Mode</label>
+                    </div>
+                    <button class="btn btn-sm btn-success" type="submit">Link account</button>
+                  </form>
+                  <form method="post" action="{{ url_for('reconcile_seller_account') }}">
+                    <input type="hidden" name="seller_user_id" value="{{ seller['id'] }}">
+                    <input type="hidden" name="resolution" value="not_created">
+                    <div class="form-check mb-2">
+                      <input class="form-check-input" type="checkbox" id="confirm-none-{{ seller['id'] }}" name="confirm_no_account" value="yes" required>
+                      <label class="form-check-label small" for="confirm-none-{{ seller['id'] }}">Verified no account exists in Test Mode</label>
+                    </div>
+                    <button class="btn btn-sm btn-outline-danger" type="submit">Clear pending setup</button>
+                    <div class="form-text">Seller must re-enter payout details to retry.</div>
+                  </form>
+                  {% else %}<span class="text-muted">—</span>{% endif %}
+                </td>
+              </tr>
+              {% else %}
+              <tr><td colspan="9" class="text-center text-muted py-4">No XenPlatform sellers are connected.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card shadow-sm border-0 mb-4">
+      <div class="card-body">
+        <h2 class="h5">Seller orders and commission splits</h2>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Order reference</th><th>Seller</th><th>Order IDs</th><th>Gross</th><th>Commission</th><th>Payment</th><th>Split</th><th>Created</th></tr></thead>
+            <tbody>
+              {% for order in orders %}
+              <tr>
+                <td class="font-monospace small">{{ order['reference_id'] }}</td>
+                <td>{{ order['seller'] or order['seller_user_id'] }}</td>
+                <td>{{ order['order_ids'] }}</td>
+                <td>PHP {{ '%.2f'|format(order['amount_minor'] / 100) }}</td>
+                <td>PHP {{ '%.2f'|format(order['commission_amount_minor'] / 100) }} ({{ order['commission_rate'] }}%)</td>
+                <td>{{ order['payment_status']|replace('_', ' ')|title }}</td>
+                <td>{{ order['split_status']|replace('_', ' ')|title }}</td>
+                <td>{{ order['created_at'] }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="8" class="text-center text-muted py-4">No seller payment requests yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="card shadow-sm border-0">
+      <div class="card-body">
+        <h2 class="h5">Payouts</h2>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle">
+            <thead><tr><th>Reference</th><th>Seller</th><th>Amount</th><th>Status</th><th>Xendit payout ID</th><th>Failure</th><th>Created</th></tr></thead>
+            <tbody>
+              {% for payout in payouts %}
+              <tr>
+                <td class="font-monospace small">{{ payout['reference_id'] }}</td>
+                <td>{{ payout['seller'] or 'Unknown' }}</td>
+                <td>PHP {{ '%.2f'|format(payout['amount_minor'] / 100) }}</td>
+                <td>{{ payout['status']|replace('_', ' ')|title }}</td>
+                <td class="font-monospace small">{{ payout['payout_id'] or 'Awaiting provider confirmation' }}</td>
+                <td>{{ payout['failure_code'] or '' }}</td>
+                <td>{{ payout['created_at'] }}</td>
+              </tr>
+              {% else %}
+              <tr><td colspan="7" class="text-center text-muted py-4">No seller payouts yet.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

@@ -97,6 +97,16 @@
                         <div class="col-md-6"><label class="form-label" for="last_name">Last name *</label><input class="form-control" id="last_name" name="last_name" required value="{{ user.last_name or '' }}"></div>
                         <div class="col-md-6"><label class="form-label" for="email">Email address *</label><input type="email" class="form-control" id="email" name="email" required value="{{ user.email or '' }}"></div>
                         <div class="col-md-6"><label class="form-label" for="phone_number">Phone number</label><input type="tel" class="form-control" id="phone_number" name="phone_number" value="{{ user.phone_number or '' }}" placeholder="e.g. +63 912 345 6789"></div>
+                        {% if account_role == 'seller' %}
+                        <div class="col-12">
+                            {% if user.xendit_seller_account_id %}
+                            <a class="btn btn-outline-success" href="{{ url_for('seller_earnings') }}">Open seller payments and earnings</a>
+                            {% else %}
+                            <a class="btn btn-outline-success" href="{{ url_for('seller_payment_onboarding') }}">Set up sandbox seller payments</a>
+                            {% endif %}
+                            <div class="form-text">Your XenPlatform sub-account is created and linked securely by Agri-Direct. Do not enter a Business ID or API key here.</div>
+                        </div>
+                        {% endif %}
                         <div class="col-12">
                             <label class="form-label">Location</label>
                             <div id="psgcLocationValue" class="form-control bg-light">{{ user.psgc_location or 'Not available' }}</div>

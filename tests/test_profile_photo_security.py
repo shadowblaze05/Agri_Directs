@@ -45,7 +45,8 @@ def _create_database(path):
             email TEXT,
             phone_number TEXT,
             bio TEXT,
-            is_verified BOOLEAN NOT NULL DEFAULT FALSE
+            is_verified BOOLEAN NOT NULL DEFAULT FALSE,
+            xendit_seller_account_id TEXT
         )
     """)
     connection.execute("""

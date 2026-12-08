@@ -37,6 +37,7 @@ def make_profile_report_app(tmp_path):
                 CREATE TABLE users (
                     id INTEGER PRIMARY KEY, username TEXT UNIQUE, first_name TEXT,
                     last_name TEXT, email TEXT, phone_number TEXT,
+                    xendit_seller_account_id TEXT,
                     profile_picture TEXT, profile_picture_public BOOLEAN NOT NULL DEFAULT 0,
                     bio TEXT, role TEXT, is_verified BOOLEAN,
                     location_latitude FLOAT, location_longitude FLOAT,

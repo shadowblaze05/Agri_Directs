@@ -340,6 +340,9 @@ def init_db():
             "knowledge_likes",
             "knowledge_posts",
             "profile_photo_challenges",
+            "xendit_marketplace_payouts",
+            "xendit_marketplace_payment_groups",
+            "xendit_seller_finance",
             "xendit_payment_events",
             "notifications",
             "messages",
@@ -627,6 +630,66 @@ def init_db():
     )
     """)
     cur.execute("""
+    CREATE TABLE IF NOT EXISTS xendit_seller_finance(
+        user_id INTEGER PRIMARY KEY,
+        shop_name TEXT NOT NULL,
+        account_status TEXT NOT NULL,
+        kyc_status TEXT NOT NULL,
+        account_mode TEXT NOT NULL DEFAULT 'test',
+        payout_details_ciphertext TEXT NOT NULL,
+        payout_last4 TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """)
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS xendit_marketplace_payment_groups(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        reference_id TEXT NOT NULL UNIQUE,
+        batch_reference_id TEXT NOT NULL,
+        seller_user_id INTEGER NOT NULL,
+        seller_account_id TEXT NOT NULL,
+        order_ids TEXT NOT NULL DEFAULT '',
+        amount_minor INTEGER NOT NULL,
+        commission_rate TEXT NOT NULL,
+        commission_amount_minor INTEGER NOT NULL,
+        split_rule_id TEXT,
+        payment_request_id TEXT UNIQUE,
+        payment_id TEXT,
+        checkout_url TEXT,
+        payment_status TEXT NOT NULL DEFAULT 'PENDING',
+        split_status TEXT NOT NULL DEFAULT 'NOT_REQUIRED',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """)
+    cur.execute("""
+    CREATE TABLE IF NOT EXISTS xendit_marketplace_payouts(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seller_user_id INTEGER NOT NULL,
+        reference_id TEXT NOT NULL UNIQUE,
+        payout_id TEXT UNIQUE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        amount_minor INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        failure_code TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """)
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS ix_xendit_payment_groups_seller_status "
+        "ON xendit_marketplace_payment_groups(seller_user_id, payment_status, split_status)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS ix_xendit_payment_groups_batch "
+        "ON xendit_marketplace_payment_groups(batch_reference_id)"
+    )
+    cur.execute(
+        "CREATE INDEX IF NOT EXISTS ix_xendit_payouts_seller_status "
+        "ON xendit_marketplace_payouts(seller_user_id, status)"
+    )
+    cur.execute("""
     CREATE TABLE IF NOT EXISTS app_settings(
         setting_key TEXT PRIMARY KEY,
         setting_value TEXT NOT NULL
@@ -635,6 +698,14 @@ def init_db():
     cur.execute(
         "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) "
         "VALUES ('online_payments_enabled', '1')"
+    )
+    cur.execute(
+        "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) "
+        "VALUES ('xendit_commission_percent', '0')"
+    )
+    cur.execute(
+        "INSERT OR IGNORE INTO app_settings(setting_key, setting_value) "
+        "VALUES ('marketplace_payment_route', 'seller_direct')"
     )
     cur.execute(
         "CREATE INDEX IF NOT EXISTS ix_xendit_payment_events_reference_received "
@@ -652,6 +723,7 @@ def init_db():
         'reactivate_on': 'DATE',
         'auth_version': 'INTEGER NOT NULL DEFAULT 0',
         'phone_number': 'TEXT',
+        'xendit_seller_account_id': 'TEXT',
         'profile_picture': 'TEXT',
         'profile_picture_public': 'BOOLEAN NOT NULL DEFAULT FALSE',
         'bio': 'TEXT',

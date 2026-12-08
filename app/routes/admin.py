@@ -2281,19 +2281,32 @@ def admin_online_payments():
     cur = conn.cursor()
     try:
         online_payment_enabled = is_online_payment_enabled(cur)
+        route_setting = cur.execute(
+            """SELECT setting_value FROM app_settings
+               WHERE setting_key = 'marketplace_payment_route'"""
+        ).fetchone()
         totals = cur.execute(
             """SELECT COUNT(*) AS total,
                        SUM(CASE WHEN m.order_status = 'awaiting_payment'
                                 THEN 1 ELSE 0 END) AS pending,
-                       SUM(CASE WHEN m.payment_method = 'xendit'
+                       SUM(CASE WHEN m.payment_method IN (
+                                      'xendit', 'xendit_platform',
+                                      'demo_seller', 'demo_platform'
+                                  )
                                       AND m.order_status <> 'awaiting_payment'
                                 THEN 1 ELSE 0 END) AS confirmed,
-                       SUM(CASE WHEN m.payment_method = 'xendit'
+                       SUM(CASE WHEN m.payment_method IN (
+                                      'xendit', 'xendit_platform',
+                                      'demo_seller', 'demo_platform'
+                                  )
                                       AND m.order_status <> 'awaiting_payment'
                                 THEN COALESCE(m.price, 0) * COALESCE(m.amount, 0)
                                 ELSE 0 END) AS confirmed_value
                 FROM marketplace m
-                WHERE m.payment_method = 'xendit'
+                WHERE m.payment_method IN (
+                          'xendit', 'xendit_platform',
+                          'demo_seller', 'demo_platform'
+                      )
                    OR m.xendit_reference_id IS NOT NULL"""
         ).fetchone()
         payments = cur.execute(
@@ -2303,7 +2316,10 @@ def admin_online_payments():
                        m.order_status, m.status AS listing_status, m.order_date,
                        m.payment_method, m.xendit_reference_id, m.xendit_session_id
                 FROM marketplace m
-                WHERE (m.payment_method = 'xendit'
+                WHERE (m.payment_method IN (
+                           'xendit', 'xendit_platform',
+                           'demo_seller', 'demo_platform'
+                       )
                        OR m.xendit_reference_id IS NOT NULL)
                   AND (? = '' OR CAST(m.id AS TEXT) LIKE ?
                        OR COALESCE(m.xendit_reference_id, '') LIKE ?
@@ -2345,6 +2361,14 @@ def admin_online_payments():
     finally:
         conn.close()
 
+    payment_route = (
+        route_setting["setting_value"] if route_setting else "seller_direct"
+    )
+    if payment_route == "platform_demo":
+        payment_route = "platform"
+    if payment_route not in {"seller_direct", "platform"}:
+        payment_route = "invalid"
+
     return render_template(
         "admin_online_payments.html",
         payments=payments,
@@ -2357,7 +2381,35 @@ def admin_online_payments():
         confirmed_value=totals["confirmed_value"] or 0,
         failed_event_count=failed_event_count,
         online_payment_enabled=online_payment_enabled,
+        payment_route=payment_route,
+        payment_provider_mode=current_app.config.get(
+            "PAYMENT_PROVIDER_MODE", "xendit"
+        ),
     )
+
+
+@_admin_required
+def update_marketplace_payment_route():
+    payment_route = request.form.get("payment_route")
+    if payment_route not in {"seller_direct", "platform"}:
+        flash("Choose a valid marketplace payment flow.", "danger")
+        return redirect(url_for("admin_online_payments"))
+
+    conn = get_db()
+    try:
+        conn.cursor().execute(
+            "INSERT INTO app_settings(setting_key, setting_value) "
+            "VALUES ('marketplace_payment_route', ?) "
+            "ON CONFLICT(setting_key) DO UPDATE "
+            "SET setting_value = excluded.setting_value",
+            (payment_route,),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    flash("Marketplace payment flow updated.", "success")
+    return redirect(url_for("admin_online_payments"))
 
 
 @_admin_required
@@ -2946,6 +2998,12 @@ def register(application):
         view_func=toggle_online_payments,
         methods=['POST'],
     )
+    application.add_url_rule(
+        '/admin/online-payments/flow',
+        endpoint='update_marketplace_payment_route',
+        view_func=update_marketplace_payment_route,
+        methods=['POST'],
+    )
     application.add_url_rule('/admin/marketplace/create', endpoint='create_admin_marketplace_listing', view_func=create_admin_marketplace_listing, methods=['POST'])
     application.add_url_rule('/admin/marketplace/edit/<int:listing_id>', endpoint='edit_admin_marketplace_listing', view_func=edit_admin_marketplace_listing, methods=['POST'])
     application.add_url_rule('/admin/marketplace/thumbnail/<int:listing_id>', endpoint='update_admin_marketplace_thumbnail', view_func=update_admin_marketplace_thumbnail, methods=['POST'])
@@ -2982,6 +3040,7 @@ __all__ = [
     'admin_knowledge', 'create_knowledge_post', 'edit_knowledge_post', 'delete_knowledge_post',
     'admin', 'admin_users', 'admin_catalog', 'admin_inventory', 'admin_marketplace', 'admin_marketplace_transactions',
     'admin_face_scan_monitor', 'admin_online_payments', 'toggle_online_payments',
+    'update_marketplace_payment_route',
     'admin_audit_logs',
     'admin_profile_reports', 'review_profile_report',
     'admin_listing_photo_alerts', 'review_listing_photo_alert',
