@@ -52,10 +52,16 @@ def create_app(config_overrides=None):
         cur.execute("""
         CREATE TABLE IF NOT EXISTS tab_sessions(
             tab_id TEXT PRIMARY KEY,
+            user_id INTEGER,
             session_data TEXT NOT NULL,
             last_used_at TEXT NOT NULL
         )
         """)
+        tab_columns = {
+            column["name"] for column in cur.execute("PRAGMA table_info(tab_sessions)").fetchall()
+        } if str(db.engine.url).startswith("sqlite") else set()
+        if tab_columns and "user_id" not in tab_columns:
+            cur.execute("ALTER TABLE tab_sessions ADD COLUMN user_id INTEGER")
         conn.commit()
         conn.close()
         tab_session_table_ready = True
@@ -82,6 +88,17 @@ def create_app(config_overrides=None):
         tab_session_table()
         allowed_keys = {"user", "role", "auth_version"}
         data = {key: session[key] for key in allowed_keys if key in session}
+        user_id = None
+        username = data.get("user")
+        if username:
+            conn = get_db()
+            cur = conn.cursor()
+            cur.execute("SELECT id FROM users WHERE username=?", (username,))
+            user_row = cur.fetchone()
+            conn.close()
+            if user_row:
+                user_id = user_row["id"]
+
         conn = get_db()
         cur = conn.cursor()
         cur.execute(
@@ -91,8 +108,9 @@ def create_app(config_overrides=None):
         exists = cur.fetchone() is not None
         if exists:
             cur.execute(
-                "UPDATE tab_sessions SET session_data=?, last_used_at=? WHERE tab_id=?",
+                "UPDATE tab_sessions SET user_id=?, session_data=?, last_used_at=? WHERE tab_id=?",
                 (
+                    user_id,
                     json.dumps(data, ensure_ascii=True),
                     datetime.now().isoformat(),
                     tab_id,
@@ -100,10 +118,11 @@ def create_app(config_overrides=None):
             )
         else:
             cur.execute(
-                "INSERT INTO tab_sessions(tab_id, session_data, last_used_at) "
-                "VALUES (?, ?, ?)",
+                "INSERT INTO tab_sessions(tab_id, user_id, session_data, last_used_at) "
+                "VALUES (?, ?, ?, ?)",
                 (
                     tab_id,
+                    user_id,
                     json.dumps(data, ensure_ascii=True),
                     datetime.now().isoformat(),
                 ),

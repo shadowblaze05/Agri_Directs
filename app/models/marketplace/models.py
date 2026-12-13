@@ -39,7 +39,11 @@ class MarketplaceListing(Model):
     commodity_name = Column(String(128))
     amount = Column(Integer)
     price = Column(Float)
-    unit = Column(String(16), default="kg")
+    unit = Column(
+        String(16),
+        ForeignKey("commodity_price_units.unit", ondelete="RESTRICT"),
+        default="kg",
+    )
     status = Column(String(32), default="available")
     order_status = Column(String(32), default="available")
     listing_date = Column(String(32))

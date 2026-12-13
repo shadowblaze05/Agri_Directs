@@ -17,6 +17,15 @@ from .audit import AuditEvent
 from .listing_photo_location_alert import ListingPhotoLocationAlert
 from .profile_report import ProfileReport
 from .slow_query import SlowQueryStat
+from .operational import (
+    AppSetting,
+    ProfilePhotoChallenge,
+    TabSession,
+    XenditMarketplacePaymentGroup,
+    XenditMarketplacePayout,
+    XenditPaymentEvent,
+    XenditSellerFinance,
+)
 from .community.models import Message, Notification
 from .knowledge.models import (
     KnowledgeCategory,
@@ -67,4 +76,11 @@ __all__ = [
     "CropCategory",
     "CommodityCategory",
     "CommodityPriceUnit",
+    "AppSetting",
+    "ProfilePhotoChallenge",
+    "TabSession",
+    "XenditSellerFinance",
+    "XenditMarketplacePaymentGroup",
+    "XenditMarketplacePayout",
+    "XenditPaymentEvent",
 ]

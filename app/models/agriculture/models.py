@@ -19,12 +19,18 @@ class Commodity(Model):
     commodity_name = Column(String(128), unique=True, nullable=False)
     description = Column(Text, nullable=True)
     default_image = Column(String(255), nullable=True)
-    default_price_unit = Column(String(32), nullable=False, default="kg", server_default="kg")
 
     category_id = Column(
         Integer,
         ForeignKey("commodity_categories.id"),
         nullable=True
+    )
+    default_price_unit = Column(
+        String(32),
+        ForeignKey("commodity_price_units.unit", ondelete="RESTRICT"),
+        nullable=False,
+        default="kg",
+        server_default="kg",
     )
     pricing = relationship(
         "CommodityPricing",
@@ -60,7 +66,13 @@ class CommodityPricing(Model):
         primary_key=True,
     )
     pricing_mode = Column(String(16), nullable=False)
-    price_unit = Column(String(32), nullable=False, default="kg", server_default="kg")
+    price_unit = Column(
+        String(32),
+        ForeignKey("commodity_price_units.unit", ondelete="RESTRICT"),
+        nullable=False,
+        default="kg",
+        server_default="kg",
+    )
     reference_price = Column(Numeric(10, 2), nullable=True)
     price_range = Column(Numeric(10, 2), nullable=True)
     minimum_price = Column(Numeric(10, 2), nullable=True)
@@ -146,7 +158,13 @@ class CommodityCategory(Model):
     id = Column(Integer, primary_key=True)
     name = Column(String(128), unique=True, nullable=False)
     description = Column(Text)
-    default_price_unit = Column(String(32), nullable=False, default="kg", server_default="kg")
+    default_price_unit = Column(
+        String(32),
+        ForeignKey("commodity_price_units.unit", ondelete="RESTRICT"),
+        nullable=False,
+        default="kg",
+        server_default="kg",
+    )
 
 
 class CommodityPriceUnit(Model):
