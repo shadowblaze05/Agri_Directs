@@ -1,4 +1,39 @@
 (() => {
+    const tabIdPattern = /^agri-tab-[A-Za-z0-9_-]{16,128}$/;
+    let tabId = window.name && tabIdPattern.test(window.name)
+        ? window.name
+        : `agri-tab-${window.crypto && window.crypto.randomUUID
+            ? window.crypto.randomUUID().replace(/-/g, "")
+            : `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`}`;
+    window.name = tabId;
+
+    function withTabId(value) {
+        try {
+            const destination = new URL(value, window.location.href);
+            if (destination.origin !== window.location.origin) return value;
+            destination.searchParams.set("__tab_id", tabId);
+            return destination.toString();
+        } catch {
+            return value;
+        }
+    }
+
+    if (isSameOrigin(window.location.href)) {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.get("__tab_id") !== tabId) {
+            currentUrl.searchParams.set("__tab_id", tabId);
+            window.history.replaceState(window.history.state, "", currentUrl);
+        }
+    }
+
+    function isSameOrigin(value) {
+        try {
+            return new URL(value, window.location.href).origin === window.location.origin;
+        } catch {
+            return false;
+        }
+    }
+
     const overlay = document.getElementById("global-loading");
     const message = document.getElementById("global-loading-message");
     const networkStatus = document.getElementById("network-status");
@@ -44,14 +79,6 @@
         };
     }
 
-    function isSameOrigin(value) {
-        try {
-            return new URL(value, window.location.href).origin === window.location.origin;
-        } catch {
-            return false;
-        }
-    }
-
     document.addEventListener("click", (event) => {
         if (
             event.defaultPrevented ||
@@ -71,6 +98,8 @@
         ) return;
 
         const destination = new URL(link.href, window.location.href);
+        destination.searchParams.set("__tab_id", tabId);
+        link.href = destination.toString();
         if (
             destination.pathname === window.location.pathname &&
             destination.search === window.location.search &&
@@ -87,6 +116,17 @@
             form.target && form.target !== "_self" ||
             !isSameOrigin(form.action)
         ) return;
+        let hiddenInput = form.querySelector('input[name="_tab_id"]');
+        if (!hiddenInput) {
+            hiddenInput = document.createElement("input");
+            hiddenInput.type = "hidden";
+            hiddenInput.name = "_tab_id";
+            form.appendChild(hiddenInput);
+        }
+        hiddenInput.value = tabId;
+        const action = new URL(form.action, window.location.href);
+        action.searchParams.set("__tab_id", tabId);
+        form.action = action.toString();
         beginOperation("Submitting...");
     });
 
@@ -96,8 +136,21 @@
             const input = args[0];
             const url = input instanceof Request ? input.url : input;
             if (!isSameOrigin(url)) return originalFetch(...args);
+            const tabUrl = withTabId(url);
+            let request;
+            if (input instanceof Request) {
+                const headers = new Headers(input.headers);
+                headers.set("X-Agri-Tab-ID", tabId);
+                request = new Request(input, { headers });
+            } else {
+                const options = { ...(args[1] || {}) };
+                const headers = new Headers(options.headers || {});
+                headers.set("X-Agri-Tab-ID", tabId);
+                options.headers = headers;
+                request = [tabUrl, options];
+            }
             const finish = beginOperation("Loading...");
-            return originalFetch(...args).finally(finish);
+            return originalFetch(...(Array.isArray(request) ? request : [request])).finally(finish);
         };
     }
 
@@ -105,7 +158,8 @@
     const originalXhrOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url, ...args) {
         xhrOrigins.set(this, isSameOrigin(url));
-        return originalXhrOpen.call(this, method, url, ...args);
+        const destination = xhrOrigins.get(this) ? withTabId(url) : url;
+        return originalXhrOpen.call(this, method, destination, ...args);
     };
 
     const originalXhrSend = XMLHttpRequest.prototype.send;
@@ -113,6 +167,7 @@
         if (xhrOrigins.get(this) === false) {
             return originalXhrSend.apply(this, args);
         }
+        this.setRequestHeader("X-Agri-Tab-ID", tabId);
         const finish = beginOperation("Loading...");
         this.addEventListener("loadend", finish, { once: true });
         try {

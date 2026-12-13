@@ -8,9 +8,10 @@ from .data_sources.price_data import get_crop_reference_prices
 from .data_sources.supply_data import record_commodity_name
 
 _CLIMATE_SEASONS = (
-    ("Cool dry season", "Dec-Feb", {12, 1, 2}),
-    ("Hot dry season", "Mar-May", {3, 4, 5}),
-    ("Rainy season", "Jun-Nov", {6, 7, 8, 9, 10, 11}),
+    ("Cool season", "Jan-Feb", {1, 2}),
+    ("Drier hot season", "Mar-Apr", {3, 4}),
+    ("Warm wet-transition season", "May-Jun", {5, 6}),
+    ("Wet season", "Jul-Dec", {7, 8, 9, 10, 11, 12}),
 )
 _PHILIPPINE_TIMEZONE = timezone(timedelta(hours=8))
 _YEAR_ROUND_TOLERANCE = 0.20
@@ -45,7 +46,7 @@ def _seasonal_fit(records, commodity_name, month=None):
             for index, (_, _, months) in enumerate(_CLIMATE_SEASONS)
             if record_date.month in months
         )
-        season_year = record_date.year - int(season == 0 and record_date.month != 12)
+        season_year = record_date.year
         key = (season, season_year)
         season_year_totals[key] = season_year_totals.get(key, 0.0) + quantity
 

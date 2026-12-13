@@ -21,6 +21,14 @@ def make_session_security_app(database_path):
             "INSERT INTO users (username, role, is_active) VALUES (?, ?, ?)",
             ("session-user", "user", True),
         )
+        connection.cursor().execute(
+            "INSERT INTO users (username, role, is_active) VALUES (?, ?, ?)",
+            ("account-a", "admin", True),
+        )
+        connection.cursor().execute(
+            "INSERT INTO users (username, role, is_active) VALUES (?, ?, ?)",
+            ("account-b", "user", True),
+        )
         connection.commit()
         connection.close()
 
@@ -30,6 +38,13 @@ def make_session_security_app(database_path):
         if not username:
             return {"error": "Unauthorized"}, 401
         return {"role": app_module.session.get("role")}, 200
+
+    @application.post("/security/session-set/<username>")
+    def session_set(username):
+        app_module.session.clear()
+        app_module.session["user"] = username
+        app_module.session["role"] = "admin" if username == "account-a" else "user"
+        return {"username": username}, 200
 
     return application
 
@@ -77,6 +92,69 @@ def test_session_role_is_refreshed_from_active_account(tmp_path):
             user_session["role"] = "user"
 
         response = client.get("/security/session-probe")
+        assert response.status_code == 200
+        assert response.get_json()["role"] == "admin"
+
+
+def test_separate_browser_tabs_keep_separate_authenticated_accounts(tmp_path):
+    application = make_session_security_app(tmp_path / "tab-sessions.sqlite")
+    tab_a = "agri-tab-aaaaaaaaaaaaaaaa"
+    tab_b = "agri-tab-bbbbbbbbbbbbbbbb"
+
+    with application.test_client() as tab_a_client:
+        set_a = tab_a_client.post(
+            "/security/session-set/account-a",
+            headers={"X-Agri-Tab-ID": tab_a},
+        )
+        assert set_a.status_code == 200
+
+        probe_a = tab_a_client.get(
+            "/security/session-probe",
+            headers={"X-Agri-Tab-ID": tab_a},
+        )
+        assert probe_a.status_code == 200
+
+    with application.test_client() as tab_b_client:
+        set_b = tab_b_client.post(
+            "/security/session-set/account-b",
+            headers={"X-Agri-Tab-ID": tab_b},
+        )
+        assert set_b.status_code == 200
+
+        probe_b = tab_b_client.get(
+            "/security/session-probe",
+            headers={"X-Agri-Tab-ID": tab_b},
+        )
+        assert probe_b.status_code == 200
+        assert probe_b.get_json()["role"] == "user"
+
+    with application.test_client() as tab_a_client_again:
+        probe_a_again = tab_a_client_again.get(
+            "/security/session-probe",
+            headers={"X-Agri-Tab-ID": tab_a},
+        )
+        assert probe_a_again.status_code == 200
+        assert probe_a_again.get_json()["role"] == "admin"
+
+
+def test_tab_session_survives_a_new_application_instance(tmp_path):
+    database_path = tmp_path / "tab-session-restart.sqlite"
+    first_application = make_session_security_app(database_path)
+    tab_id = "agri-tab-restartroundtrip"
+
+    with first_application.test_client() as client:
+        response = client.post(
+            "/security/session-set/account-a",
+            headers={"X-Agri-Tab-ID": tab_id},
+        )
+        assert response.status_code == 200
+
+    second_application = make_session_security_app(database_path)
+    with second_application.test_client() as client:
+        response = client.get(
+            "/security/session-probe",
+            headers={"X-Agri-Tab-ID": tab_id},
+        )
         assert response.status_code == 200
         assert response.get_json()["role"] == "admin"
 

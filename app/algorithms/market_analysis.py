@@ -1,8 +1,4 @@
-"""Market intelligence and forecasting algorithms.
 
-These functions are pure decision-support logic and deliberately do not depend
-on Flask or database state.
-"""
 
 from collections import defaultdict
 from datetime import datetime

@@ -14,18 +14,18 @@ from app.services.market_intelligence.crop_recommendation import (
 
 def seasonal_records(current_season, current_quantity):
     season_for_month = {
-        12: 0,
+        12: 3,
         1: 0,
         2: 0,
         3: 1,
         4: 1,
-        5: 1,
+        5: 2,
         6: 2,
-        7: 2,
-        8: 2,
-        9: 2,
-        10: 2,
-        11: 2,
+        7: 3,
+        8: 3,
+        9: 3,
+        10: 3,
+        11: 3,
     }
     records = []
     for offset in range(12):
@@ -42,7 +42,12 @@ def seasonal_records(current_season, current_quantity):
 
 def test_current_climate_season_fit_uses_observed_crop_history(monkeypatch):
     current_month = datetime.now().month
-    current_season = 0 if current_month in {12, 1, 2} else 1 if current_month in {3, 4, 5} else 2
+    current_season = (
+        0 if current_month in {1, 2}
+        else 1 if current_month in {3, 4}
+        else 2 if current_month in {5, 6}
+        else 3
+    )
     records = seasonal_records(current_season, 100)
 
     fit_score, label = crop_recommendation._seasonal_fit(
@@ -78,22 +83,18 @@ def test_seasonal_fit_is_neutral_without_all_climate_season_history():
     )
 
     assert fit_score == 0.5
-    assert label == "Cool dry season (Dec-Feb) - Insufficient history"
+    assert label == "Wet season (Jul-Dec) - Insufficient history"
 
 
 def test_similar_monthly_supply_across_seasons_is_labeled_year_round():
-    records = [
-        {
-            "crop_name": "Chicken",
-            "quantity": 100,
-            "date_received": (
-                "2024-12-15"
-                if offset == 0
-                else f"2025-{offset:02d}-15"
-            ),
-        }
-        for offset in range(12)
-    ]
+    records = []
+    for year in (2024, 2025):
+        for month in range(1, 13):
+            records.append({
+                "crop_name": "Chicken",
+                "quantity": 100,
+                "date_received": f"{year}-{month:02d}-15",
+            })
 
     fit_score, label = crop_recommendation._seasonal_fit(
         records,
@@ -102,25 +103,25 @@ def test_similar_monthly_supply_across_seasons_is_labeled_year_round():
     )
 
     assert fit_score == 0.5
-    assert label == "Cool dry season (Dec-Feb) - Year-round availability"
+    assert label == "Wet season (Jul-Dec) - Year-round availability"
 
 
 def test_year_round_classification_uses_twenty_percent_threshold():
     records = []
-    for offset in range(12):
-        year = 2024 if offset == 0 else 2025
-        month = 12 if offset == 0 else offset
-        season = (
-            0 if month in {12, 1, 2}
-            else 1 if month in {3, 4, 5}
-            else 2
-        )
-        quantity = (85, 100, 115)[season]
-        records.append({
-            "crop_name": "Chicken",
-            "quantity": quantity,
-            "date_received": f"{year}-{month:02d}-15",
-        })
+    for year in (2024, 2025):
+        for month in range(1, 13):
+            season = (
+                0 if month in {1, 2}
+                else 1 if month in {3, 4}
+                else 2 if month in {5, 6}
+                else 3
+            )
+            quantity = (95, 100, 105, 100)[season]
+            records.append({
+                "crop_name": "Chicken",
+                "quantity": quantity,
+                "date_received": f"{year}-{month:02d}-15",
+            })
 
     _, label = crop_recommendation._seasonal_fit(records, "Chicken", month=4)
     assert label.endswith("Year-round availability")
@@ -128,11 +129,12 @@ def test_year_round_classification_uses_twenty_percent_threshold():
     for row in records:
         month = int(row["date_received"][5:7])
         season = (
-            0 if month in {12, 1, 2}
-            else 1 if month in {3, 4, 5}
-            else 2
+            0 if month in {1, 2}
+            else 1 if month in {3, 4}
+            else 2 if month in {5, 6}
+            else 3
         )
-        row["quantity"] = (70, 100, 130)[season]
+        row["quantity"] = (100, 140, 100, 100)[season]
     _, label = crop_recommendation._seasonal_fit(records, "Chicken", month=4)
     assert label.endswith("Favorable")
 
@@ -146,7 +148,7 @@ def test_recommendations_page_shows_seasonal_fit_not_overall_score(monkeypatch):
                 {
                     "crop": "Rice",
                     "score": 0.95,
-                    "seasonal_fit": "Rainy season (Jun-Nov) - Watch",
+                    "seasonal_fit": "Wet season (Jul-Dec) - Watch",
                 }
             ]
         },
@@ -164,23 +166,23 @@ def test_recommendations_page_shows_seasonal_fit_not_overall_score(monkeypatch):
         response = client.get("/market-intelligence/crop-recommendations")
 
     assert response.status_code == 200
-    assert b"Rainy season (Jun-Nov) - Watch" in response.data
+    assert b"Wet season (Jul-Dec) - Watch" in response.data
 
 
-def test_pagasa_season_month_boundaries():
+def test_eastern_visayas_climate_season_month_boundaries():
     expected_seasons = {
-        12: "Cool dry season",
-        1: "Cool dry season",
-        2: "Cool dry season",
-        3: "Hot dry season",
-        4: "Hot dry season",
-        5: "Hot dry season",
-        6: "Rainy season",
-        7: "Rainy season",
-        8: "Rainy season",
-        9: "Rainy season",
-        10: "Rainy season",
-        11: "Rainy season",
+        1: "Cool season",
+        2: "Cool season",
+        3: "Drier hot season",
+        4: "Drier hot season",
+        5: "Warm wet-transition season",
+        6: "Warm wet-transition season",
+        7: "Wet season",
+        8: "Wet season",
+        9: "Wet season",
+        10: "Wet season",
+        11: "Wet season",
+        12: "Wet season",
     }
     for month, expected_name in expected_seasons.items():
         _, label = crop_recommendation._seasonal_fit([], "Rice", month=month)
@@ -193,10 +195,11 @@ def test_timestamp_season_uses_philippine_local_month():
             {"crop_name": "Rice", "quantity": 10, "date_received": "2025-11-30T16:30:00+00:00"},
             {"crop_name": "Rice", "quantity": 10, "date_received": "2025-03-31T16:30:00+00:00"},
             {"crop_name": "Rice", "quantity": 10, "date_received": "2025-05-31T16:30:00+00:00"},
+            {"crop_name": "Rice", "quantity": 10, "date_received": "2025-01-31T16:30:00+00:00"},
         ],
         "Rice",
         month=12,
     )
 
-    assert fit_score == 0.6
-    assert label == "Cool dry season (Dec-Feb) - Favorable"
+    assert abs(fit_score - 0.2) < 1e-9
+    assert label == "Wet season (Jul-Dec) - Watch"

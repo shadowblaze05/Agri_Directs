@@ -7,6 +7,8 @@ older imports without forcing a circular dependency during package import.
 from pathlib import Path
 from datetime import datetime
 import time
+import re
+import json
 from urllib.parse import urlsplit
 
 from flask import Flask, abort, g, jsonify, request, session, url_for
@@ -38,6 +40,96 @@ def create_app(config_overrides=None):
     Config.validate(app.config)
     app.config.setdefault("UPLOAD_FOLDER", str(BASE_DIR / "uploads"))
     app.secret_key = app.config["SECRET_KEY"]
+    tab_id_pattern = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
+    tab_session_table_ready = False
+
+    def tab_session_table():
+        nonlocal tab_session_table_ready
+        if tab_session_table_ready:
+            return
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("""
+        CREATE TABLE IF NOT EXISTS tab_sessions(
+            tab_id TEXT PRIMARY KEY,
+            session_data TEXT NOT NULL,
+            last_used_at TEXT NOT NULL
+        )
+        """)
+        conn.commit()
+        conn.close()
+        tab_session_table_ready = True
+
+    def load_tab_session(tab_id):
+        tab_session_table()
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT session_data FROM tab_sessions WHERE tab_id=?",
+            (tab_id,),
+        )
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return {}
+        try:
+            data = json.loads(row["session_data"])
+            return data if isinstance(data, dict) else {}
+        except (TypeError, json.JSONDecodeError):
+            return {}
+
+    def save_tab_session(tab_id):
+        tab_session_table()
+        allowed_keys = {"user", "role", "auth_version"}
+        data = {key: session[key] for key in allowed_keys if key in session}
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT tab_id FROM tab_sessions WHERE tab_id=?",
+            (tab_id,),
+        )
+        exists = cur.fetchone() is not None
+        if exists:
+            cur.execute(
+                "UPDATE tab_sessions SET session_data=?, last_used_at=? WHERE tab_id=?",
+                (
+                    json.dumps(data, ensure_ascii=True),
+                    datetime.now().isoformat(),
+                    tab_id,
+                ),
+            )
+        else:
+            cur.execute(
+                "INSERT INTO tab_sessions(tab_id, session_data, last_used_at) "
+                "VALUES (?, ?, ?)",
+                (
+                    tab_id,
+                    json.dumps(data, ensure_ascii=True),
+                    datetime.now().isoformat(),
+                ),
+            )
+        conn.commit()
+        conn.close()
+
+    def get_tab_id():
+        tab_id = (
+            request.headers.get("X-Agri-Tab-ID")
+            or request.args.get("__tab_id")
+            or (request.form.get("_tab_id") if request.form else None)
+        )
+        tab_id = str(tab_id or "").strip()
+        return tab_id if tab_id_pattern.fullmatch(tab_id) else None
+
+    @app.before_request
+    def isolate_tab_session():
+        tab_id = get_tab_id()
+        g.agri_tab_id = tab_id
+        if not tab_id:
+            return None
+
+        session.clear()
+        session.update(load_tab_session(tab_id))
+        return None
 
     @app.template_filter("datetime_format")
     def datetime_format(value, format_string="%Y-%m-%d %H:%M"):
@@ -193,6 +285,16 @@ def create_app(config_overrides=None):
                 )
             except SQLAlchemyError:
                 app.logger.exception("Unable to persist request audit event")
+        return response
+
+    @app.after_request
+    def persist_tab_session(response):
+        tab_id = getattr(g, "agri_tab_id", None)
+        if not tab_id:
+            return response
+
+        save_tab_session(tab_id)
+        response.delete_cookie(app.config["SESSION_COOKIE_NAME"])
         return response
 
     @app.after_request
