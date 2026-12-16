@@ -6,6 +6,7 @@ older imports without forcing a circular dependency during package import.
 
 from pathlib import Path
 from datetime import datetime
+import os
 import time
 import re
 import json
@@ -38,7 +39,7 @@ def create_app(config_overrides=None):
     app.config.setdefault("CSRF_ENFORCE_ORIGIN", True)
     app.config.setdefault("CSRF_ENFORCE_IN_TESTS", False)
     Config.validate(app.config)
-    app.config.setdefault("UPLOAD_FOLDER", str(BASE_DIR / "uploads"))
+    app.config.setdefault("UPLOAD_FOLDER", os.environ.get("UPLOAD_FOLDER") or str(BASE_DIR / "uploads"))
     app.secret_key = app.config["SECRET_KEY"]
     tab_id_pattern = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
     tab_session_table_ready = False
