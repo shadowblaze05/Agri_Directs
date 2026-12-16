@@ -11,6 +11,51 @@ from app.services import email_delivery_service
 from app.services.email_verification_service import purge_expired_pending_accounts
 
 
+def test_email_verification_state_survives_tab_session(tmp_path, monkeypatch):
+    application = app_module.create_app({
+        "APP_ENV": "testing",
+        "TESTING": True,
+        "SECRET_KEY": "tab-email-verification-test-secret",
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{(tmp_path / 'tab-verification.sqlite').as_posix()}",
+        "MAIL_SUPPRESS_SEND": False,
+        "MAILJET_API_KEY": "",
+        "MAILJET_API_SECRET": "",
+        "MAIL_DEFAULT_SENDER": "noreply@example.test",
+        "AGRI_DIRECT_OFFICIAL_EMAIL": "official@example.test",
+    })
+    with application.app_context():
+        init_db()
+
+    outbox = []
+    monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
+    monkeypatch.setattr(auth_routes.secrets, "randbelow", lambda _limit: 12345)
+    headers = {"X-Agri-Tab-ID": "agri-tab-emailverification"}
+
+    with application.test_client() as client:
+        registration = client.post("/register", headers=headers, data={
+            "username": "tabverifyfarmer",
+            "first_name": "Tab",
+            "last_name": "Farmer",
+            "email": "tabverifyfarmer@example.test",
+            "password": "TabVerifyFarmer7",
+            "confirm_password": "TabVerifyFarmer7",
+            "role": "seller",
+        })
+        assert registration.status_code == 302
+
+        verification_page = client.get("/verify-email", headers=headers)
+        assert verification_page.status_code == 200
+
+        verified = client.post("/verify-email", headers=headers, data={"code": "012345"})
+        assert verified.status_code == 302
+        assert verified.headers["Location"].endswith("/login")
+
+    with application.app_context():
+        assert db.session.execute(text(
+            "SELECT is_verified FROM users WHERE username='tabverifyfarmer'"
+        )).scalar_one() in (True, 1)
+
+
 def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
     application = app_module.create_app({
         "APP_ENV": "testing",

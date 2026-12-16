@@ -86,7 +86,7 @@ def create_app(config_overrides=None):
 
     def save_tab_session(tab_id):
         tab_session_table()
-        allowed_keys = {"user", "role", "auth_version"}
+        allowed_keys = {"user", "role", "auth_version", "email_verification_email"}
         data = {key: session[key] for key in allowed_keys if key in session}
         user_id = None
         username = data.get("user")
