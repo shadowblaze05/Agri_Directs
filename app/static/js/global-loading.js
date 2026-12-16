@@ -111,10 +111,13 @@
     document.addEventListener("submit", (event) => {
         if (event.defaultPrevented) return;
         const form = event.target;
+        const formAction = form instanceof HTMLFormElement
+            ? form.getAttribute("action") || window.location.href
+            : null;
         if (
             !(form instanceof HTMLFormElement) ||
             form.target && form.target !== "_self" ||
-            !isSameOrigin(form.action)
+            !isSameOrigin(formAction)
         ) return;
         let hiddenInput = form.querySelector('input[name="_tab_id"]');
         if (!hiddenInput) {
@@ -124,9 +127,9 @@
             form.appendChild(hiddenInput);
         }
         hiddenInput.value = tabId;
-        const action = new URL(form.action, window.location.href);
+        const action = new URL(formAction, window.location.href);
         action.searchParams.set("__tab_id", tabId);
-        form.action = action.toString();
+        form.setAttribute("action", action.toString());
         beginOperation("Submitting...");
     });
 

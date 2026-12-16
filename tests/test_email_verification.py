@@ -18,6 +18,8 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
         "SECRET_KEY": "email-verification-test-secret",
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{(tmp_path / 'verification.sqlite').as_posix()}",
         "MAIL_SUPPRESS_SEND": False,
+        "MAILJET_API_KEY": "",
+        "MAILJET_API_SECRET": "",
         "MAIL_DEFAULT_SENDER": "noreply@example.test",
         "AGRI_DIRECT_OFFICIAL_EMAIL": "official@example.test",
         "INITIAL_ADMIN_USERNAME": "verification-admin",
@@ -202,6 +204,8 @@ def test_registering_again_resends_code_for_existing_pending_account(tmp_path, m
         "SECRET_KEY": "email-verification-test-secret",
         "SQLALCHEMY_DATABASE_URI": f"sqlite:///{(tmp_path / 'pending-retry.sqlite').as_posix()}",
         "MAIL_SUPPRESS_SEND": False,
+        "MAILJET_API_KEY": "",
+        "MAILJET_API_SECRET": "",
         "MAIL_DEFAULT_SENDER": "noreply@example.test",
     })
     with application.app_context():

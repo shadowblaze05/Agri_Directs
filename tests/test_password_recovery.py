@@ -25,6 +25,8 @@ def make_password_recovery_app(database_uri):
             "SECRET_KEY": "password-recovery-test-secret",
             "SQLALCHEMY_DATABASE_URI": database_uri,
             "MAIL_SUPPRESS_SEND": False,
+            "MAILJET_API_KEY": "",
+            "MAILJET_API_SECRET": "",
             "MAIL_DEFAULT_SENDER": "noreply@example.test",
             "AGRI_DIRECT_OFFICIAL_EMAIL": "official@example.test",
         }

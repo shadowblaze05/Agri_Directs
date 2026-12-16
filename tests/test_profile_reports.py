@@ -22,6 +22,8 @@ def make_profile_report_app(tmp_path):
             "TESTING": True,
             "SQLALCHEMY_DATABASE_URI": database_uri,
             "UPLOAD_FOLDER": str(tmp_path / "uploads"),
+            "MAILJET_API_KEY": "",
+            "MAILJET_API_SECRET": "",
         }
     )
     with application.app_context():
