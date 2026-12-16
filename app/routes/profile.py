@@ -194,12 +194,12 @@ def profile():
     reliability_summary = _seller_reliability(cur, session["user"])
     cur.execute(
         "SELECT COUNT(DISTINCT commodity_id) AS crop_count, COALESCE(SUM(quantity), 0) AS total_quantity "
-        "FROM inventory WHERE farmer=?", (session["user"],)
+        "FROM inventory WHERE farmer=? AND (source IS NULL OR source='harvest')", (session["user"],)
     )
     inventory_summary = cur.fetchone()
     cur.execute(
         "SELECT c.commodity_name AS commodity_name, SUM(i.quantity) AS total_quantity, MAX(i.date_received) AS last_received "
-        "FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? GROUP BY i.commodity_id, c.commodity_name ORDER BY last_received DESC LIMIT 4",
+        "FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND (i.source IS NULL OR i.source='harvest') GROUP BY i.commodity_id, c.commodity_name ORDER BY last_received DESC LIMIT 4",
         (session["user"],)
     )
     recent_inventory = cur.fetchall()

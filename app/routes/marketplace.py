@@ -310,6 +310,7 @@ def _available_inventory_quantity(cur, username, commodity_id):
         ), 0) AS total
         FROM inventory i
         WHERE i.farmer = ? AND i.commodity_id = ?
+          AND (i.source IS NULL OR i.source = 'harvest')
     """, (username, commodity_id, username, commodity_id))
     result = cur.fetchone()
     return max(0, result["total"] or 0)
@@ -359,6 +360,7 @@ def marketplace():
         SELECT c.commodity_name AS commodity_name, SUM(i.quantity) AS total_quantity
         FROM inventory i JOIN commodities c ON c.id=i.commodity_id
         WHERE i.farmer = ?
+          AND (i.source IS NULL OR i.source = 'harvest')
         GROUP BY i.commodity_id, c.commodity_name
         HAVING SUM(quantity) > 0
     """, (session["user"],))
@@ -959,21 +961,9 @@ def _reserve_marketplace_items(
 
 def _fulfill_marketplace_order(cur, row, timestamp):
     cur.execute(
-        """INSERT INTO inventory(
-               commodity_id, quantity, farmer, date_received, location, source
-           ) VALUES (?, ?, ?, ?, ?, ?)""",
-        (
-            row["commodity_id"],
-            row["amount"],
-            row["buyer_username"],
-            timestamp,
-            row["location"],
-            "purchase",
-        ),
-    )
-    cur.execute(
         """SELECT id, quantity FROM inventory
            WHERE farmer = ? AND commodity_id = ?
+             AND (source IS NULL OR source = 'harvest')
            ORDER BY date_received ASC""",
         (row["username"], row["commodity_id"]),
     )
@@ -2801,15 +2791,6 @@ def trade_marketplace_item(listing_id):
             trade_amount, seller_username,
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             listing["location"], "trade", trade_crop
-        ))
-
-        cur.execute("""
-            INSERT INTO inventory(commodity_id, quantity, farmer, date_received, location, source)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            listing["commodity_id"], listing["amount"], session["user"],
-            datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            session.get("location", ""), "trade"
         ))
 
         cur.execute("UPDATE marketplace SET status = 'traded' WHERE id = ?", (listing_id,))

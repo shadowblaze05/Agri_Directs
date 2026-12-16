@@ -123,13 +123,13 @@ def inventory():
     cur = conn.cursor()
     cur.execute(
         "SELECT c.commodity_name AS commodity_name, SUM(i.quantity) AS total_quantity, MAX(i.date_received) AS last_received, MAX(i.location) AS location "
-        "FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? GROUP BY i.commodity_id, c.commodity_name ORDER BY last_received DESC",
+        "FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND (i.source IS NULL OR i.source='harvest') GROUP BY i.commodity_id, c.commodity_name ORDER BY last_received DESC",
         (session["user"],),
     )
     items = cur.fetchall()
     cur.execute(
         "SELECT COUNT(DISTINCT commodity_id) AS crop_count, COALESCE(SUM(quantity), 0) AS total_quantity "
-        "FROM inventory WHERE farmer=?", (session["user"],)
+        "FROM inventory WHERE farmer=? AND (source IS NULL OR source='harvest')", (session["user"],)
     )
     summary = cur.fetchone()
     conn.close()
@@ -159,7 +159,7 @@ def inventory_buy():
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT SUM(i.quantity) AS total FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=?", (session["user"], commodity_name))
+    cur.execute("SELECT SUM(i.quantity) AS total FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? AND (i.source IS NULL OR i.source='harvest')", (session["user"], commodity_name))
     row = cur.fetchone()
     total = row["total"] or 0
 
@@ -169,7 +169,7 @@ def inventory_buy():
 
     needed = quantity
     cur.execute(
-        "SELECT i.id, i.quantity FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? ORDER BY i.date_received DESC",
+        "SELECT i.id, i.quantity FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? AND (i.source IS NULL OR i.source='harvest') ORDER BY i.date_received DESC",
         (session["user"], commodity_name)
     )
     rows = cur.fetchall()
@@ -213,7 +213,7 @@ def inventory_edit_crop():
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("SELECT SUM(i.quantity) AS total FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=?", (session["user"], commodity_name))
+    cur.execute("SELECT SUM(i.quantity) AS total FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? AND (i.source IS NULL OR i.source='harvest')", (session["user"], commodity_name))
     row = cur.fetchone()
     current_total = row["total"] or 0
 
@@ -232,7 +232,7 @@ def inventory_edit_crop():
     else:
         remove_amount = current_total - quantity
         cur.execute(
-            "SELECT i.id, i.quantity FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? ORDER BY i.date_received DESC",
+            "SELECT i.id, i.quantity FROM inventory i JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=? AND c.commodity_name=? AND (i.source IS NULL OR i.source='harvest') ORDER BY i.date_received DESC",
             (session["user"], commodity_name)
         )
         rows = cur.fetchall()
@@ -268,7 +268,7 @@ def inventory_delete_crop():
 
     conn = get_db()
     cur = conn.cursor()
-    cur.execute("DELETE FROM inventory WHERE farmer=? AND commodity_id=(SELECT id FROM commodities WHERE commodity_name=?)", (session["user"], commodity_name))
+    cur.execute("DELETE FROM inventory WHERE farmer=? AND commodity_id=(SELECT id FROM commodities WHERE commodity_name=?) AND (source IS NULL OR source='harvest')", (session["user"], commodity_name))
     conn.commit()
     conn.close()
 

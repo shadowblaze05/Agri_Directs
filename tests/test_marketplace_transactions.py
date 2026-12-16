@@ -150,6 +150,35 @@ def test_buyer_purchases_page_renders_orders_in_their_current_stage(monkeypatch)
     assert b'id="purchase-date-to"' in response.data
 
 
+def test_purchase_fulfillment_does_not_add_commodity_to_buyer_inventory():
+    class FakeCursor:
+        def __init__(self):
+            self.queries = []
+            self.params = []
+
+        def execute(self, query, params=()):
+            self.queries.append(query)
+            self.params.append(params)
+            return self
+
+        def fetchall(self):
+            return []
+
+    cursor = FakeCursor()
+    row = {
+        "commodity_id": 1,
+        "amount": 5,
+        "buyer_username": "buyer",
+        "username": "seller",
+        "commodity_name": "Rice",
+    }
+
+    marketplace_routes._fulfill_marketplace_order(cursor, row, "2026-12-16 12:00:00")
+
+    assert not any("insert into inventory" in query.lower() for query in cursor.queries)
+    assert any("SELECT id, quantity FROM inventory" in query for query in cursor.queries)
+
+
 def test_cart_page_renders_marketplace_listing_thumbnail(monkeypatch):
     cart_item = {
         "id": 8,
