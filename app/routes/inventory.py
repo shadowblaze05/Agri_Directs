@@ -629,9 +629,12 @@ def upload():
             return redirect("/upload")
     
     cur.execute(
-        """SELECT id, commodity_name,
-                  COALESCE(default_price_unit, 'kg') AS default_price_unit
-           FROM commodities ORDER BY commodity_name"""
+        """SELECT c.id, c.commodity_name,
+                  COALESCE(c.default_price_unit, 'kg') AS default_price_unit,
+                  COALESCE(NULLIF(TRIM(cc.name), ''), 'Uncategorized') AS category_name
+           FROM commodities c
+           LEFT JOIN commodity_categories cc ON cc.id=c.category_id
+           ORDER BY category_name, c.commodity_name"""
     )
     commodities = cur.fetchall()
 

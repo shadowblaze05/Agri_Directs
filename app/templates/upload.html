@@ -72,9 +72,12 @@
         color: #2d5016;
       }
       .upload-card {
-        max-width: 760px;
-        margin: 0 auto;
+        width: 100%;
         overflow: hidden;
+      }
+      .upload-layout {
+        max-width: 1500px;
+        margin: 0 auto;
       }
       .upload-card-header {
         background: linear-gradient(135deg, #2d5016 0%, #1a3408 100%);
@@ -136,6 +139,56 @@
       .btn-outline-success:hover {
         background: #2d5016;
         color: white;
+      }
+      .commodity-card {
+        background: white;
+        border-radius: 8px;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+        overflow: hidden;
+      }
+      .commodity-card-header {
+        padding: 20px 24px;
+        background: #f8fbf8;
+        border-bottom: 1px solid #e4ece4;
+      }
+      .commodity-card-header h5 {
+        color: #2d5016;
+      }
+      .commodity-card-body {
+        padding: 20px 24px;
+      }
+      .commodity-list {
+        display: grid;
+        gap: 10px;
+        max-height: min(65vh, 680px);
+        overflow-y: auto;
+        padding: 2px;
+        margin: 14px 0 0;
+      }
+      .commodity-list-item {
+        padding: 12px 14px;
+        border: 1px solid #e2e9e2;
+        border-radius: 6px;
+        background: #fff;
+      }
+      .commodity-list-name {
+        color: #263b20;
+        font-weight: 600;
+      }
+      .commodity-category {
+        color: #52634d;
+        font-size: 0.875rem;
+      }
+      .commodity-unit {
+        color: #2d5016;
+        background: #e8f2e7;
+        font-weight: 600;
+      }
+      @media (min-width: 992px) {
+        .commodity-panel {
+          position: sticky;
+          top: 90px;
+        }
       }
       @media (max-width: 991px) {
         .sidebar {
@@ -241,110 +294,175 @@
     </nav>
     <main class="main-content">
       <div class="container-fluid py-2">
-        <div class="upload-card">
-          <div class="upload-card-header">
-            <h4 class="mb-1">
-              <i class="fas fa-file-csv"></i> Harvest Submission
-            </h4>
-            <p class="mb-0 small opacity-75">
-              Your uploaded harvest information is used in the system dashboard.
-            </p>
-          </div>
-          <div class="upload-card-body">
-            {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}
-              {% for category, message in messages %}
-                {% set alert_class = category if category in ['success', 'danger', 'warning', 'info'] else 'danger' %}
-                {% set alert_icon = 'fa-check-circle' if alert_class == 'success' else 'fa-exclamation-triangle' if alert_class == 'warning' else 'fa-times-circle' if alert_class == 'danger' else 'fa-info-circle' %}
-                <div class="alert alert-{{ alert_class }} alert-dismissible fade show" role="status">
-                  <i class="fas {{ alert_icon }}" aria-hidden="true"></i> {{ message }}
-                  <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-                </div>
-              {% endfor %}
-            {% endif %}{% endwith %}
-            <form method="POST" enctype="multipart/form-data" id="uploadForm">
-              <div class="drop-zone" id="dropZone">
-                <i class="fas fa-file-csv"></i>
-                <p class="mb-1">
-                  <strong>Click to select a CSV file or drag it here</strong>
+        <div class="upload-layout row g-4 align-items-start">
+          <section class="col-lg-7" aria-labelledby="harvestSubmissionTitle">
+            <div class="upload-card">
+              <div class="upload-card-header">
+                <h4 class="mb-1" id="harvestSubmissionTitle">
+                  <i class="fas fa-file-csv"></i> Harvest Submission
+                </h4>
+                <p class="mb-0 small opacity-75">
+                  Your uploaded harvest information is used in the system dashboard.
                 </p>
+              </div>
+              <div class="upload-card-body">
+                {% with messages = get_flashed_messages(with_categories=true) %}{% if messages %}
+                  {% for category, message in messages %}
+                    {% set alert_class = category if category in ['success', 'danger', 'warning', 'info'] else 'danger' %}
+                    {% set alert_icon = 'fa-check-circle' if alert_class == 'success' else 'fa-exclamation-triangle' if alert_class == 'warning' else 'fa-times-circle' if alert_class == 'danger' else 'fa-info-circle' %}
+                    <div class="alert alert-{{ alert_class }} alert-dismissible fade show" role="status">
+                      <i class="fas {{ alert_icon }}" aria-hidden="true"></i> {{ message }}
+                      <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                  {% endfor %}
+                {% endif %}{% endwith %}
+                <form method="POST" enctype="multipart/form-data" id="uploadForm">
+                  <div class="drop-zone" id="dropZone">
+                    <i class="fas fa-file-csv"></i>
+                    <p class="mb-1">
+                      <strong>Click to select a CSV file or drag it here</strong>
+                    </p>
+                    <p class="small text-muted mb-0">
+                      Only .csv files are accepted
+                    </p>
+                    <input
+                      type="file"
+                      name="file"
+                      id="file"
+                      accept=".csv"
+                      class="d-none"
+                    />
+                  </div>
+                  <div class="text-center mt-3">
+                    <a
+                      class="btn btn-outline-success btn-sm"
+                      href="{{ url_for('download_harvest_template') }}"
+                    >
+                      <i class="fas fa-download"></i> Download CSV template
+                    </a>
+                    <p class="form-text mb-0">
+                      Use the columns commodity_name, quantity, and date_received (YYYY-MM-DD). Enter quantity in that commodity's default unit.
+                    </p>
+                  </div>
+                  <div class="file-name" id="fileName">
+                    <small
+                      ><i class="fas fa-file"></i> Selected:
+                      <strong id="selectedName"></strong
+                    ></small>
+                  </div>
+                  <div class="manual-entry">
+                    <h6><i class="fas fa-pen"></i> Manual Entry</h6>
+                    <div class="mb-3">
+                      <label for="manual_crop_name" class="form-label"
+                        >Commodity Name</label
+                      ><input
+                        type="text"
+                        class="form-control"
+                        id="manual_crop_name"
+                        name="manual_crop_name"
+                        list="cropOptions"
+                        autocomplete="off"
+                        placeholder="Start typing a commodity name"
+                      /><datalist id="cropOptions">
+                        {% for crop in commodities %}
+                        <option value="{{ crop['commodity_name'] }}" data-id="{{ crop['id'] }}" data-unit="{{ crop['default_price_unit'] or 'kg' }}">
+                          {{ crop['commodity_name'] }} ({{ crop['default_price_unit'] or 'kg' }})
+                        </option>
+                        {% endfor %}</datalist
+                      ><input type="hidden" name="commodity_id" id="commodity_id" value="" />
+                    </div>
+                    <div class="mb-3">
+                      <label for="manual_quantity" id="manualQuantityLabel" class="form-label"
+                        >Quantity (kg)</label
+                      ><input
+                        type="number"
+                        min="1"
+                        class="form-control"
+                        id="manual_quantity"
+                        name="manual_quantity"
+                        placeholder="Enter quantity"
+                      />
+                      <div class="form-text">Unit: <span id="manualQuantityUnit">kg</span></div>
+                    </div>
+                    <div class="mb-2">
+                      <label for="manual_date" class="form-label">Date</label
+                      ><input
+                        type="date"
+                        class="form-control"
+                        id="manual_date"
+                        name="manual_date"
+                      />
+                      <div class="form-text">Leave blank to use today's date.</div>
+                    </div>
+                  </div>
+                  <button type="submit" class="btn btn-success w-100 mt-4">
+                    <i class="fas fa-arrow-up"></i> Submit Harvest Data
+                  </button>
+                </form>
+              </div>
+            </div>
+          </section>
+          <aside class="col-lg-5" aria-labelledby="commodityCatalogTitle">
+            <section class="commodity-card commodity-panel">
+              <div class="commodity-card-header">
+                <h5 class="mb-1" id="commodityCatalogTitle">
+                  <i class="fas fa-seedling me-1"></i> Allowed Commodities
+                </h5>
                 <p class="small text-muted mb-0">
-                  Only .csv files are accepted
-                </p>
-                <input
-                  type="file"
-                  name="file"
-                  id="file"
-                  accept=".csv"
-                  class="d-none"
-                />
-              </div>
-              <div class="text-center mt-3">
-                <a
-                  class="btn btn-outline-success btn-sm"
-                  href="{{ url_for('download_harvest_template') }}"
-                >
-                  <i class="fas fa-download"></i> Download CSV template
-                </a>
-                <p class="form-text mb-0">
-                  Use the columns commodity_name, quantity, and date_received (YYYY-MM-DD). Enter quantity in that commodity's default unit.
+                  Search the commodities accepted for harvest submissions by name or category.
                 </p>
               </div>
-              <div class="file-name" id="fileName">
-                <small
-                  ><i class="fas fa-file"></i> Selected:
-                  <strong id="selectedName"></strong
-                ></small>
-              </div>
-              <div class="manual-entry">
-                <h6><i class="fas fa-pen"></i> Manual Entry</h6>
-                <div class="mb-3">
-                  <label for="manual_crop_name" class="form-label"
-                    >Commodity Name</label
-                  ><input
-                    type="text"
+              <div class="commodity-card-body">
+                <label class="form-label visually-hidden" for="commoditySearch">
+                  Search commodities by name or category
+                </label>
+                <div class="input-group">
+                  <span class="input-group-text" aria-hidden="true">
+                    <i class="fas fa-search"></i>
+                  </span>
+                  <input
                     class="form-control"
-                    id="manual_crop_name"
-                    name="manual_crop_name"
-                    list="cropOptions"
+                    id="commoditySearch"
+                    type="search"
+                    placeholder="Search commodities or categories"
                     autocomplete="off"
-                    placeholder="Start typing a commodity name"
-                  /><datalist id="cropOptions">
-                    {% for crop in commodities %}
-                    <option value="{{ crop['commodity_name'] }}" data-id="{{ crop['id'] }}" data-unit="{{ crop['default_price_unit'] or 'kg' }}">
-                      {{ crop['commodity_name'] }} ({{ crop['default_price_unit'] or 'kg' }})
-                    </option>
-                    {% endfor %}</datalist
-                  ><input type="hidden" name="commodity_id" id="commodity_id" value="" />
-                </div>
-                <div class="mb-3">
-                  <label for="manual_quantity" id="manualQuantityLabel" class="form-label"
-                    >Quantity (kg)</label
-                  ><input
-                    type="number"
-                    min="1"
-                    class="form-control"
-                    id="manual_quantity"
-                    name="manual_quantity"
-                    placeholder="Enter quantity"
                   />
-                  <div class="form-text">Unit: <span id="manualQuantityUnit">kg</span></div>
                 </div>
-                <div class="mb-2">
-                  <label for="manual_date" class="form-label">Date</label
-                  ><input
-                    type="date"
-                    class="form-control"
-                    id="manual_date"
-                    name="manual_date"
-                  />
-                  <div class="form-text">Leave blank to use today's date.</div>
-                </div>
+                <p class="small text-muted mt-2 mb-0" id="commodityCount" aria-live="polite">
+                  {{ commodities|length }} commodities available
+                </p>
+                {% if commodities %}
+                <ul class="commodity-list list-unstyled" id="commodityList">
+                  {% for crop in commodities %}
+                  <li
+                    class="commodity-list-item"
+                    data-search="{{ crop['commodity_name'] }} {{ crop['category_name'] or 'Uncategorized' }}"
+                  >
+                    <div class="d-flex align-items-center justify-content-between gap-3">
+                      <div>
+                        <div class="commodity-list-name">{{ crop['commodity_name'] }}</div>
+                        <div class="commodity-category">
+                          {{ crop['category_name'] or 'Uncategorized' }}
+                        </div>
+                      </div>
+                      <span class="badge rounded-pill commodity-unit">
+                        {{ crop['default_price_unit'] or 'kg' }}
+                      </span>
+                    </div>
+                  </li>
+                  {% endfor %}
+                </ul>
+                <p class="small text-muted text-center mt-3 mb-0" id="commodityNoResults" hidden>
+                  No commodities match your search.
+                </p>
+                {% else %}
+                <p class="small text-muted mt-3 mb-0">
+                  No commodities are currently configured in the system.
+                </p>
+                {% endif %}
               </div>
-              <button type="submit" class="btn btn-success w-100 mt-4">
-                <i class="fas fa-arrow-up"></i> Submit Harvest Data
-              </button>
-            </form>
-          </div>
+            </section>
+          </aside>
         </div>
       </div>
     </main>
@@ -358,6 +476,12 @@
       const cropIdInput = document.getElementById("commodity_id");
       const quantityLabel = document.getElementById("manualQuantityLabel");
       const quantityUnit = document.getElementById("manualQuantityUnit");
+      const commoditySearch = document.getElementById("commoditySearch");
+      const commodityItems = Array.from(
+        document.querySelectorAll(".commodity-list-item"),
+      );
+      const commodityCount = document.getElementById("commodityCount");
+      const commodityNoResults = document.getElementById("commodityNoResults");
       dropZone.addEventListener("click", () => fileInput.click());
       dropZone.addEventListener("dragover", (event) => {
         event.preventDefault();
@@ -396,6 +520,21 @@
       cropInput.addEventListener("input", syncCropSelection);
       cropInput.addEventListener("change", syncCropSelection);
       syncCropSelection();
+
+      if (commoditySearch && commodityCount) {
+        const filterCommodities = () => {
+          const query = commoditySearch.value.trim().toLocaleLowerCase();
+          let visibleCount = 0;
+          commodityItems.forEach((item) => {
+            const matches = item.dataset.search.toLocaleLowerCase().includes(query);
+            item.hidden = !matches;
+            if (matches) visibleCount += 1;
+          });
+          commodityCount.textContent = `${visibleCount} of ${commodityItems.length} commodities shown`;
+          if (commodityNoResults) commodityNoResults.hidden = visibleCount > 0;
+        };
+        commoditySearch.addEventListener("input", filterCommodities);
+      }
 
     </script>
   </body>

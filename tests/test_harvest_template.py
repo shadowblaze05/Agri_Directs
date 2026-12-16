@@ -30,13 +30,14 @@ def test_harvest_template_download_returns_import_columns(monkeypatch):
     assert lines[1].startswith("Rice,5,")
 
 
-def test_harvest_form_displays_selected_commodity_default_unit():
+def test_harvest_form_displays_commodity_category_and_default_unit():
     with app_module.app.test_request_context("/upload"):
         rendered = app_module.app.jinja_env.get_template("upload.html").render(
             commodities=[
                 {
                     "id": 1,
                     "commodity_name": "Cigarettes",
+                    "category_name": "Processed Goods",
                     "default_price_unit": "pack",
                 }
             ]
@@ -44,6 +45,7 @@ def test_harvest_form_displays_selected_commodity_default_unit():
 
     assert 'data-unit="pack"' in rendered
     assert "Cigarettes (pack)" in rendered
+    assert "Processed Goods" in rendered
     assert "Quantity (${unit})" in rendered
 
 
