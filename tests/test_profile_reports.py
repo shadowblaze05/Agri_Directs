@@ -11,6 +11,7 @@ from app.models.audit import AuditEvent
 from app.models.listing_photo_location_alert import ListingPhotoLocationAlert
 from app.models.profile_report import ProfileReport
 from app.services import admin_notification_service
+from app.services import email_delivery_service
 from sqlalchemy import text
 
 
@@ -88,7 +89,7 @@ def test_public_profile_can_be_reported_and_admin_can_review_it(tmp_path, monkey
         AGRI_DIRECT_OFFICIAL_EMAIL="official@example.test",
     )
     outbox = []
-    monkeypatch.setattr(admin_notification_service.mail, "send", outbox.append)
+    monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
 
     with application.app_context():
         with db.engine.begin() as connection:
@@ -175,7 +176,7 @@ def test_report_notification_uses_official_email_when_admin_has_no_email(
         AGRI_DIRECT_OFFICIAL_EMAIL="official@example.test",
     )
     outbox = []
-    monkeypatch.setattr(admin_notification_service.mail, "send", outbox.append)
+    monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
 
     with application.test_client() as client:
         with client.session_transaction() as user_session:
@@ -205,7 +206,7 @@ def test_report_stays_submitted_when_email_notification_fails(tmp_path, monkeypa
     def fail_delivery(_message):
         raise OSError("SMTP unavailable")
 
-    monkeypatch.setattr(admin_notification_service.mail, "send", fail_delivery)
+    monkeypatch.setattr(email_delivery_service.mail, "send", fail_delivery)
 
     with application.test_client() as client:
         with client.session_transaction() as user_session:

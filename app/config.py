@@ -77,15 +77,28 @@ def validate_security_config(config):
     if str(config.get("SESSION_COOKIE_SAMESITE", "")).lower() not in {"lax", "strict"}:
         raise RuntimeError("SESSION_COOKIE_SAMESITE must be Lax or Strict in production")
 
-    mail_server = str(config.get("MAIL_SERVER", "")).strip().lower()
-    if not mail_server or mail_server == "localhost":
-        raise RuntimeError("Production requires a configured SMTP MAIL_SERVER")
     if not str(config.get("MAIL_DEFAULT_SENDER", "")).strip():
         raise RuntimeError("Production requires MAIL_DEFAULT_SENDER")
     if config.get("MAIL_SUPPRESS_SEND"):
         raise RuntimeError("MAIL_SUPPRESS_SEND must be disabled in production")
-    if bool(config.get("MAIL_USE_TLS")) == bool(config.get("MAIL_USE_SSL")):
-        raise RuntimeError("Production SMTP must enable exactly one of TLS or SSL")
+    mailjet_credentials = (
+        str(config.get("MAILJET_API_KEY") or "").strip(),
+        str(config.get("MAILJET_API_SECRET") or "").strip(),
+    )
+    mailjet_configured = all(mailjet_credentials)
+    if any(mailjet_credentials) and not mailjet_configured:
+        raise RuntimeError(
+            "Production Mailjet API requires MAILJET_API_KEY and "
+            "MAILJET_API_SECRET"
+        )
+    if not mailjet_configured:
+        mail_server = str(config.get("MAIL_SERVER", "")).strip().lower()
+        if not mail_server or mail_server == "localhost":
+            raise RuntimeError(
+                "Production requires Mailjet API credentials or a configured SMTP MAIL_SERVER"
+            )
+        if bool(config.get("MAIL_USE_TLS")) == bool(config.get("MAIL_USE_SSL")):
+            raise RuntimeError("Production SMTP must enable exactly one of TLS or SSL")
 
 
 class Config:
@@ -132,6 +145,8 @@ class Config:
     MAIL_PORT = int(os.environ.get("MAIL_PORT", "587"))
     MAIL_USERNAME = os.environ.get("MAIL_USERNAME")
     MAIL_PASSWORD = os.environ.get("MAIL_PASSWORD")
+    MAILJET_API_KEY = os.environ.get("MAILJET_API_KEY", "").strip()
+    MAILJET_API_SECRET = os.environ.get("MAILJET_API_SECRET", "").strip()
     MAIL_DEFAULT_SENDER = os.environ.get("MAIL_DEFAULT_SENDER") or os.environ.get("MAIL_USERNAME", "noreply@agridirect.local")
     AGRI_DIRECT_OFFICIAL_EMAIL = os.environ.get("AGRI_DIRECT_OFFICIAL_EMAIL") or MAIL_DEFAULT_SENDER
     INITIAL_ADMIN_USERNAME = os.environ.get("INITIAL_ADMIN_USERNAME", "")
@@ -149,7 +164,8 @@ class Config:
     _mail_suppress_override = os.environ.get("MAIL_SUPPRESS_SEND")
     if _mail_suppress_override is None:
         smtp_configured = bool(MAIL_SERVER and MAIL_USERNAME and MAIL_PASSWORD and MAIL_SERVER != "localhost")
-        MAIL_SUPPRESS_SEND = not smtp_configured
+        mailjet_configured = bool(MAILJET_API_KEY and MAILJET_API_SECRET)
+        MAIL_SUPPRESS_SEND = not (smtp_configured or mailjet_configured)
     else:
         MAIL_SUPPRESS_SEND = _mail_suppress_override.lower() in {"1", "true", "yes", "on"}
 

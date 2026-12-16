@@ -14,6 +14,7 @@ import app as app_module
 from app.extensions import db
 from app.models.audit import AuditEvent
 from app.routes import auth as auth_routes
+from app.services import email_delivery_service
 from app.services.auth_service import token_required, verify_jwt_token
 
 
@@ -79,7 +80,7 @@ def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_pat
 
     with application.test_client() as client, application.app_context():
         outbox = []
-        monkeypatch.setattr(auth_routes.mail, "send", outbox.append)
+        monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
         monkeypatch.setattr(auth_routes.secrets, "randbelow", lambda _upper_bound: 12345)
         response = client.post(
             "/forgot-password",
@@ -309,7 +310,7 @@ def test_password_reset_response_is_generic_when_delivery_fails(tmp_path, monkey
     def fail_delivery(_message):
         raise smtplib.SMTPException("SMTP failure details")
 
-    monkeypatch.setattr(auth_routes.mail, "send", fail_delivery)
+    monkeypatch.setattr(email_delivery_service.mail, "send", fail_delivery)
     with application.test_client() as client:
         existing = client.post(
             "/forgot-password",

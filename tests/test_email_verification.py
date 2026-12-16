@@ -7,6 +7,7 @@ import app as app_module
 from app.extensions import db
 from app.models.database import init_db
 from app.routes import auth as auth_routes
+from app.services import email_delivery_service
 from app.services.email_verification_service import purge_expired_pending_accounts
 
 
@@ -26,7 +27,7 @@ def test_registration_requires_email_code_before_login(tmp_path, monkeypatch):
         init_db()
 
     outbox = []
-    monkeypatch.setattr(auth_routes.mail, "send", outbox.append)
+    monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
     monkeypatch.setattr(auth_routes.secrets, "randbelow", lambda _limit: 12345)
 
     with application.test_client() as client:
@@ -208,7 +209,7 @@ def test_registering_again_resends_code_for_existing_pending_account(tmp_path, m
 
     outbox = []
     codes = iter((12345, 67890))
-    monkeypatch.setattr(auth_routes.mail, "send", outbox.append)
+    monkeypatch.setattr(email_delivery_service.mail, "send", outbox.append)
     monkeypatch.setattr(auth_routes.secrets, "randbelow", lambda _limit: next(codes))
     registration = {
         "username": "pendingretry",

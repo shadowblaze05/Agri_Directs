@@ -37,6 +37,26 @@ def test_production_configuration_accepts_secure_values():
     validate_security_config(production_config())
 
 
+def test_production_configuration_accepts_mailjet_without_smtp():
+    validate_security_config(production_config(
+        MAILJET_API_KEY="test-mailjet-public-key",
+        MAILJET_API_SECRET="test-mailjet-private-key",
+        MAIL_SERVER="localhost",
+        MAIL_USE_TLS=False,
+        MAIL_USE_SSL=False,
+    ))
+
+
+def test_production_configuration_rejects_partial_mailjet_credentials():
+    with pytest.raises(RuntimeError, match="requires MAILJET_API_KEY"):
+        validate_security_config(production_config(
+            MAILJET_API_KEY="test-mailjet-public-key",
+            MAIL_SERVER="localhost",
+            MAIL_USE_TLS=False,
+            MAIL_USE_SSL=False,
+        ))
+
+
 def test_production_configuration_rejects_demo_payment_mode():
     with pytest.raises(RuntimeError, match="only allowed in development or testing"):
         validate_security_config(

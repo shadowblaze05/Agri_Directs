@@ -1,20 +1,19 @@
 import hashlib
 import hmac
 import secrets
-import smtplib
 from datetime import datetime, timedelta, timezone
 
 from flask import current_app, flash, g, jsonify, redirect, render_template, request, session, url_for
-from flask_mail import Message
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from ..extensions import db, limiter, mail
+from ..extensions import db, limiter
 from .. import legacy as core
 from ..password_policy import password_policy_error
 from ..legacy import logger
 from ..models.database import get_db, update_analytics
+from ..services.email_delivery_service import send_email
 from ..services.auth_service import (
     activate_due_accounts,
     generate_jwt_token,
@@ -304,36 +303,7 @@ def _send_verification_email(email, code):
 
 
 def _send_auth_code_email(email, subject, body):
-    app = current_app._get_current_object()
-    if app.config.get("MAIL_SUPPRESS_SEND", True):
-        logger.warning("Authentication email delivery is suppressed; configure SMTP to deliver codes.")
-        return False
-    message = Message(
-        subject=subject,
-        recipients=[email],
-        body=body,
-        sender=app.config.get("MAIL_DEFAULT_SENDER") or app.config.get("MAIL_USERNAME", "noreply@agridirect.local"),
-    )
-    try:
-        mail.send(message)
-        return True
-    except smtplib.SMTPAuthenticationError as error:
-        logger.error("Authentication email rejected by SMTP authentication (code %s).", error.smtp_code)
-        return False
-    except smtplib.SMTPRecipientsRefused:
-        # Do not log the exception: it contains the recipient address.
-        logger.error("Authentication email recipient was rejected by the SMTP provider.")
-        return False
-    except smtplib.SMTPResponseException as error:
-        # Provider response text may contain account or address details; log only its code.
-        logger.error("Authentication email rejected by SMTP (code %s).", error.smtp_code)
-        return False
-    except (smtplib.SMTPException, OSError) as error:
-        logger.error("Authentication email delivery failed (%s).", type(error).__name__)
-        return False
-    except Exception as error:
-        logger.error("Authentication email delivery failed (%s).", type(error).__name__)
-        return False
+    return send_email([email], subject, body)
 
 
 @limiter.limit("5 per minute", methods=["POST"])

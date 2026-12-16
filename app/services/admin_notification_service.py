@@ -1,9 +1,6 @@
-import smtplib
-
 from flask import current_app
-from flask_mail import Message
 
-from ..extensions import mail
+from .email_delivery_service import send_email
 
 
 def send_notification_email(recipients, subject, body):
@@ -17,31 +14,7 @@ def send_notification_email(recipients, subject, body):
             "Notification email was not sent: no recipient email is configured."
         )
         return False
-    if current_app.config.get("MAIL_SUPPRESS_SEND", True):
-        current_app.logger.error(
-            "Notification email was not sent because email delivery is suppressed."
-        )
-        return False
-
-    sender = (
-        current_app.config.get("MAIL_DEFAULT_SENDER")
-        or current_app.config.get("AGRI_DIRECT_OFFICIAL_EMAIL")
-    )
-    message = Message(
-        subject=subject,
-        recipients=recipients,
-        body=body,
-        sender=sender,
-    )
-    try:
-        mail.send(message)
-    except (smtplib.SMTPException, OSError) as error:
-        current_app.logger.error(
-            "Notification email delivery failed (%s).",
-            type(error).__name__,
-        )
-        return False
-    return True
+    return send_email(recipients, subject, body)
 
 
 def notify_superadmin(subject, body):
