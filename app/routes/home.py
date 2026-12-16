@@ -660,7 +660,7 @@ def dashboard():
         "SELECT i.farmer, c.commodity_name AS commodity_name, i.quantity, i.location, i.date_received "  # nosec B608
         "FROM inventory i JOIN commodities c ON c.id=i.commodity_id "
         "WHERE 1=1" + inventory_scope +
-        " ORDER BY i.date_received DESC LIMIT 20",
+        " ORDER BY i.date_received DESC",
         scope_params,
     )
     data = cur.fetchall()
@@ -762,7 +762,7 @@ def dashboard_data():
         "SELECT i.farmer, c.commodity_name AS commodity_name, i.quantity, i.location, i.date_received "  # nosec B608
         "FROM inventory i JOIN commodities c ON c.id=i.commodity_id "
         "WHERE 1=1" + scope +
-        " ORDER BY i.date_received DESC LIMIT 20",
+        " ORDER BY i.date_received DESC",
         params,
     )
     data = cur.fetchall()

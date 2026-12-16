@@ -132,6 +132,9 @@ def test_dashboard_shows_purchase_inventory_instead_of_zero(monkeypatch):
     assert b"Total Inventory" in response.data
     assert b'<h3 id="total-quantity">100</h3>' in response.data
     assert b"buyer-one" in response.data
+    assert b"Update inventory" in response.data
+    assert b'href="/inventory"' in response.data
+    assert b'id="inventory-page-next"' in response.data
 
 
 def test_dashboard_stats_include_purchase_inventory(monkeypatch):

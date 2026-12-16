@@ -592,7 +592,14 @@
                     <div class="p-3 border-bottom">
                         <div class="row align-items-center">
                             <div class="col-md-6">
-                                <h5 class="mb-0"><i class="fas fa-table"></i>   Inventory</h5>
+                                <div class="d-flex align-items-center flex-wrap gap-2">
+                                    <h5 class="mb-0"><i class="fas fa-table"></i> Inventory</h5>
+                                    {% if session.get('role') != 'buyer' %}
+                                    <a class="btn btn-sm btn-outline-success" href="{{ url_for('inventory') }}">
+                                        <i class="fas fa-pen me-1"></i> Update inventory
+                                    </a>
+                                    {% endif %}
+                                </div>
                             </div>
                             <div class="col-md-6 text-md-end mt-3 mt-md-0">
                                 <input id="inventory-search" type="text" class="form-control" placeholder="Search by farmer, commodity, or location..." oninput="filterInventory()">
@@ -611,16 +618,36 @@
                         </thead>
                         <tbody id="inventory-table">
                             {% for row in inventory %}
-                            <tr>
+                            <tr class="inventory-row">
                                 <td>{{ row['farmer'] }}</td>
                                 <td><strong>{{ row['commodity_name'] }}</strong></td>
                                 <td><span class="badge bg-success">{{ row['quantity'] }} kg</span></td>
                                 <td>{{ row['location'] or '-' }}</td>
                                 <td title="{{ row['date_received'] }}">{{ row['date_received'][:19] }}</td>
                             </tr>
+                            {% else %}
+                            <tr class="inventory-empty-row">
+                                <td colspan="5" class="text-center text-muted">No inventory data yet</td>
+                            </tr>
                             {% endfor %}
                         </tbody>
                     </table>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 p-3 border-top">
+                        <small class="text-muted" id="inventory-page-summary" aria-live="polite">
+                            Showing 0-0 of 0 records
+                        </small>
+                        <div class="btn-group btn-group-sm" role="group" aria-label="Inventory pages">
+                            <button class="btn btn-outline-success" id="inventory-page-prev" type="button" disabled>
+                                Previous
+                            </button>
+                            <span class="btn btn-light disabled" id="inventory-page-indicator" aria-live="polite">
+                                Page 1 of 1
+                            </span>
+                            <button class="btn btn-outline-success" id="inventory-page-next" type="button" disabled>
+                                Next
+                            </button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -630,7 +657,9 @@
     <script>
         // Sort state tracking
         let sortDir = {};
-        let currentSort = { column: null, direction: null };
+        let currentSort = { column: 'date_received', direction: 'desc' };
+        let currentInventoryPage = 1;
+        const inventoryPageSize = 10;
         const sortableHeaders = document.querySelectorAll('.sortable');
         let comparisonChart = null;
         let monthlySummaryChart = null;
@@ -809,7 +838,7 @@
         
         function sortTable(sortBy, direction, skipStateUpdate = false) {
             const tableBody = document.getElementById('inventory-table');
-            const rows = Array.from(tableBody.querySelectorAll('tr'));
+            const rows = Array.from(tableBody.querySelectorAll('.inventory-row'));
             
             // Map column names to indices
             const columnIndex = {
@@ -859,6 +888,7 @@
                     }
                 });
             }
+            updateInventoryPagination();
         }
 
         // Real-time dashboard updates every 2 seconds
@@ -881,8 +911,9 @@
                     // Reapply sort if one was active
                     if (currentSort.column && currentSort.direction) {
                         sortTable(currentSort.column, currentSort.direction, false);
+                    } else {
+                        updateInventoryPagination();
                     }
-                    filterInventory();
                 })
                 .catch(error => console.error('Error updating table:', error));
 
@@ -928,19 +959,55 @@
         }
 
         function filterInventory() {
+            currentInventoryPage = 1;
+            updateInventoryPagination();
+        }
+
+        function updateInventoryPagination() {
             const query = document.getElementById('inventory-search').value.trim().toLowerCase();
-            const rows = document.querySelectorAll('#inventory-table tr');
-            rows.forEach(row => {
+            const tableBody = document.getElementById('inventory-table');
+            const rows = Array.from(tableBody.querySelectorAll('.inventory-row'));
+            const matchingRows = rows.filter(row => {
                 const farmer = row.children[0]?.textContent.trim().toLowerCase() || '';
                 const crop = row.children[1]?.textContent.trim().toLowerCase() || '';
                 const location = row.children[3]?.textContent.trim().toLowerCase() || '';
-
-                if (!query || farmer.includes(query) || crop.includes(query) || location.includes(query)) {
-                    row.style.display = '';
-                } else {
-                    row.style.display = 'none';
-                }
+                return !query || farmer.includes(query) || crop.includes(query) || location.includes(query);
             });
+
+            const totalPages = Math.max(1, Math.ceil(matchingRows.length / inventoryPageSize));
+            currentInventoryPage = Math.min(currentInventoryPage, totalPages);
+            const firstIndex = (currentInventoryPage - 1) * inventoryPageSize;
+            const visibleRows = new Set(
+                matchingRows.slice(firstIndex, firstIndex + inventoryPageSize),
+            );
+            rows.forEach(row => {
+                row.style.display = visibleRows.has(row) ? '' : 'none';
+            });
+
+            let emptyRow = tableBody.querySelector('.inventory-empty-row');
+            if (!emptyRow) {
+                emptyRow = document.createElement('tr');
+                emptyRow.className = 'inventory-empty-row';
+                emptyRow.innerHTML = '<td colspan="5" class="text-center text-muted"></td>';
+                tableBody.appendChild(emptyRow);
+            }
+            if (matchingRows.length === 0) {
+                emptyRow.hidden = false;
+                emptyRow.querySelector('td').textContent = rows.length
+                    ? 'No inventory records match your search.'
+                    : 'No inventory data yet.';
+            } else {
+                emptyRow.hidden = true;
+            }
+
+            const firstRecord = matchingRows.length ? firstIndex + 1 : 0;
+            const lastRecord = Math.min(firstIndex + inventoryPageSize, matchingRows.length);
+            document.getElementById('inventory-page-summary').textContent =
+                `Showing ${firstRecord}-${lastRecord} of ${matchingRows.length} records`;
+            document.getElementById('inventory-page-indicator').textContent =
+                `Page ${currentInventoryPage} of ${totalPages}`;
+            document.getElementById('inventory-page-prev').disabled = currentInventoryPage <= 1;
+            document.getElementById('inventory-page-next').disabled = currentInventoryPage >= totalPages;
         }
 
         // Update dashboard every 2 seconds
@@ -949,6 +1016,18 @@
         // Initial update on page load
         document.addEventListener('DOMContentLoaded', function() {
             initializeSort();
+            sortDir.date_received = 'desc';
+            sortTable('date_received', 'desc');
+            document.getElementById('inventory-page-prev').addEventListener('click', function() {
+                if (currentInventoryPage > 1) {
+                    currentInventoryPage -= 1;
+                    updateInventoryPagination();
+                }
+            });
+            document.getElementById('inventory-page-next').addEventListener('click', function() {
+                currentInventoryPage += 1;
+                updateInventoryPagination();
+            });
             document.getElementById('monthly-offset').addEventListener('input', function() {
                 if (this.value < 0) this.value = 0;
                 updateDashboard();

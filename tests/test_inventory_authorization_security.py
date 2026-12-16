@@ -103,6 +103,93 @@ def test_inventory_delete_is_post_only_csrf_checked_and_audited(tmp_path):
     )
 
 
+def test_my_inventory_edit_and_delete_actions_update_commodity_stock(tmp_path):
+    application = make_security_app(tmp_path / "my-inventory-actions.sqlite")
+    with application.app_context():
+        connection = get_db()
+        item = connection.cursor().execute(
+            "SELECT c.commodity_name FROM inventory i "
+            "JOIN commodities c ON c.id=i.commodity_id WHERE i.farmer=?",
+            ("owner",),
+        ).fetchone()
+        commodity_name = item["commodity_name"]
+        connection.close()
+
+    headers = {"Origin": "http://localhost"}
+    with application.test_client() as client:
+        set_session(client, "owner", "user")
+        edit_response = client.post(
+            "/inventory/edit_crop",
+            json={"commodity_name": commodity_name, "quantity": 8},
+            headers=headers,
+        )
+        assert edit_response.status_code == 200
+        assert edit_response.json["status"] == "success"
+
+        with application.app_context():
+            connection = get_db()
+            total = connection.cursor().execute(
+                "SELECT SUM(quantity) AS total FROM inventory WHERE farmer=?",
+                ("owner",),
+            ).fetchone()["total"]
+            connection.close()
+            assert total == 8
+
+        delete_response = client.post(
+            "/inventory/delete_crop",
+            json={"commodity_name": commodity_name},
+            headers=headers,
+        )
+        assert delete_response.status_code == 200
+        assert delete_response.json["status"] == "success"
+
+    with application.app_context():
+        connection = get_db()
+        remaining_count = connection.cursor().execute(
+            "SELECT COUNT(*) AS count FROM inventory WHERE farmer=?",
+            ("owner",),
+        ).fetchone()["count"]
+        connection.close()
+        assert remaining_count == 0
+
+
+def test_dashboard_inventory_includes_all_records_newest_first(tmp_path):
+    application = make_security_app(tmp_path / "dashboard-inventory-pages.sqlite")
+    with application.app_context():
+        connection = get_db()
+        cursor = connection.cursor()
+        commodity_id = cursor.execute(
+            "SELECT id FROM commodities ORDER BY id LIMIT 1"
+        ).fetchone()["id"]
+        for day in range(1, 22):
+            location = "Oldest marker" if day == 1 else (
+                "Newest marker" if day == 21 else "Farm"
+            )
+            cursor.execute(
+                "INSERT INTO inventory "
+                "(commodity_id, quantity, farmer, date_received, location) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (
+                    commodity_id,
+                    day,
+                    "owner",
+                    f"2026-01-{day:02d} 12:00:00",
+                    location,
+                ),
+            )
+        connection.commit()
+        connection.close()
+
+    with application.test_client() as client:
+        set_session(client, "owner", "user")
+        response = client.get("/dashboard-data")
+
+    assert response.status_code == 200
+    rendered = response.get_data(as_text=True)
+    assert rendered.count('class="inventory-row"') == 22
+    assert rendered.index("Newest marker") < rendered.index("Oldest marker")
+
+
 def test_cached_admin_role_cannot_access_another_users_inventory(tmp_path):
     application = make_security_app(tmp_path / "stale-admin.sqlite")
     item_id = inventory_id(application)
