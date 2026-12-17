@@ -141,6 +141,7 @@ def login():
                 session["user"] = user["username"]
                 session["role"] = user["role"] if user["role"] else 'buyer'
                 session["auth_version"] = user["auth_version"]
+                session.pop("_login_nonce", None)
                 logger.info(f"User {user['username']} logged in")
                 return redirect("/home")
             else:

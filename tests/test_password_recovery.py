@@ -79,6 +79,7 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
     application = make_password_recovery_app(
         f"sqlite:///{(tmp_path / 'login-history.sqlite').as_posix()}"
     )
+    headers = {"X-Agri-Tab-ID": "agri-tab-login-history"}
     with application.app_context():
         db.session.execute(
             text("UPDATE users SET password=:password WHERE id=1"),
@@ -94,7 +95,7 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
         assert password_styles.status_code == 200
         assert b".password-toggle-button" in password_styles.data
 
-        login_page = client.get("/login")
+        login_page = client.get("/login", headers=headers)
         login_html = login_page.data.decode()
         assert "/static/js/password-toggle.js" in login_html
         assert "/static/css/password-toggle.css" in login_html
@@ -107,6 +108,7 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
 
         login_response = client.post(
             "/login",
+            headers=headers,
             data={
                 "identifier": "farmer",
                 "password": "FarmerName7",
@@ -116,12 +118,13 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
         assert login_response.status_code == 302
         assert login_response.headers["Location"].endswith("/home")
 
-        back_response = client.get("/login")
+        back_response = client.get("/login", headers=headers)
         assert back_response.status_code == 302
         assert back_response.headers["Location"] == "/"
 
         redo_response = client.post(
             "/login",
+            headers=headers,
             data={
                 "identifier": "farmer",
                 "password": "FarmerName7",
@@ -134,12 +137,13 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
         with client.session_transaction() as user_session:
             assert user_session["user"] == "farmer"
 
-        logout_response = client.get("/logout")
+        logout_response = client.get("/logout", headers=headers)
         assert logout_response.status_code == 302
         assert logout_response.headers["Location"] == "/"
 
         replay_response = client.post(
             "/login",
+            headers=headers,
             data={
                 "identifier": "farmer",
                 "password": "FarmerName7",

@@ -90,6 +90,7 @@ def create_app(config_overrides=None):
             "user",
             "role",
             "auth_version",
+            "_login_nonce",
             "email_verification_email",
             "password_reset_email",
             "password_reset_user_id",
