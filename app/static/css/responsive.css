@@ -638,18 +638,57 @@
         padding: .7rem !important;
     }
 
+    .main-content .summary-row {
+        --bs-gutter-x: 0;
+        margin-right: 0;
+        margin-left: 0;
+    }
+
+    .main-content .summary-row > [class*="col-"] {
+        flex: 0 0 100%;
+        width: 100%;
+        max-width: 100%;
+        padding-right: 0;
+        padding-left: 0;
+    }
+
     .main-content .summary-chart-area {
-        min-height: 135px;
-        max-height: 150px;
+        width: 100%;
+        min-height: 175px;
+        max-height: 195px;
         margin-bottom: .5rem;
     }
 
+    .main-content .summary-chart-area > .d-flex {
+        flex-wrap: wrap;
+        gap: .25rem;
+    }
+
+    .main-content .summary-chart-area > .d-flex h6,
+    .main-content .summary-chart-area > .d-flex small {
+        max-width: 100%;
+        line-height: 1.25;
+    }
+
     .main-content .summary-chart-area canvas {
-        height: 130px !important;
+        height: 145px !important;
     }
 
     .main-content .chart-container {
-        min-height: 180px;
+        min-height: 185px;
+    }
+
+    .main-content .summary-list-card {
+        width: 100%;
+        max-width: 100%;
+    }
+
+    .main-content .summary-list-card .list-group-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     /* Harvest upload, inventory, and seller profile */

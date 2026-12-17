@@ -665,14 +665,41 @@
         let monthlySummaryChart = null;
         let yearlySummaryChart = null;
 
+        function formatChartLabels(labels) {
+            if (!window.matchMedia('(max-width: 575.98px)').matches) {
+                return labels;
+            }
+
+            return labels.map(label => {
+                const words = String(label).split(/\s+/).filter(Boolean);
+                const lines = [];
+                let currentLine = '';
+
+                words.forEach(word => {
+                    const nextLine = currentLine ? `${currentLine} ${word}` : word;
+                    if (nextLine.length <= 16) {
+                        currentLine = nextLine;
+                    } else {
+                        if (currentLine) lines.push(currentLine);
+                        currentLine = word;
+                    }
+                });
+
+                if (currentLine) lines.push(currentLine);
+                return lines.length > 1 ? lines : lines[0];
+            });
+        }
+
         function createSummaryChart(canvasId, labels, values, labelText) {
             const chartCanvas = document.getElementById(canvasId);
             if (!chartCanvas) return;
+            const isMobile = window.matchMedia('(max-width: 575.98px)').matches;
+            const chartLabels = formatChartLabels(labels);
 
             const config = {
                 type: 'bar',
                 data: {
-                    labels: labels,
+                    labels: chartLabels,
                     datasets: [{
                         label: labelText,
                         data: values,
@@ -685,7 +712,17 @@
                     responsive: true,
                     maintainAspectRatio: false,
                     scales: {
-                        x: { ticks: { color: '#333' }, grid: { display: false } },
+                        x: {
+                            ticks: {
+                                color: '#333',
+                                font: { size: isMobile ? 9 : 11 },
+                                maxRotation: isMobile ? 35 : 45,
+                                minRotation: isMobile ? 35 : 0,
+                                autoSkip: false,
+                                padding: isMobile ? 4 : 5
+                            },
+                            grid: { display: false }
+                        },
                         y: { beginAtZero: true, ticks: { color: '#333' } }
                     },
                     plugins: { legend: { display: false }, tooltip: { enabled: true } }
@@ -694,7 +731,7 @@
 
             const chartVar = canvasId === 'monthly-summary-chart' ? monthlySummaryChart : yearlySummaryChart;
             if (chartVar) {
-                chartVar.data.labels = labels;
+                chartVar.data.labels = chartLabels;
                 chartVar.data.datasets[0].data = values;
                 chartVar.update();
             } else {
