@@ -69,7 +69,18 @@ def _ensure_password_reset_table():
 @limiter.limit("20 per hour", methods=["POST"])
 def login():
 
+    # The browser can replay a cached login POST when Back/Forward is used.
+    # Once authenticated, do not process that POST or return to the login form.
+    if session.get("user"):
+        return redirect(url_for("home"))
+
     if request.method == "POST":
+        submitted_nonce = (request.form.get("_login_nonce") or "").strip()
+        if submitted_nonce:
+            expected_nonce = session.get("_login_nonce")
+            if not expected_nonce or not hmac.compare_digest(submitted_nonce, expected_nonce):
+                flash("Please use the login page again.", "warning")
+                return redirect(url_for("login"))
 
         identifier = (request.form.get("identifier") or request.form.get("username") or "").strip()
         password = request.form.get("password", "")
@@ -139,6 +150,8 @@ def login():
 
         flash("Invalid username, email, or password")
 
+    if request.method == "GET":
+        session["_login_nonce"] = secrets.token_urlsafe(32)
     return render_template("login.html")
 
 @limiter.limit("5 per hour", methods=["POST"])

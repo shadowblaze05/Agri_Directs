@@ -86,7 +86,15 @@ def create_app(config_overrides=None):
 
     def save_tab_session(tab_id):
         tab_session_table()
-        allowed_keys = {"user", "role", "auth_version", "email_verification_email"}
+        allowed_keys = {
+            "user",
+            "role",
+            "auth_version",
+            "email_verification_email",
+            "password_reset_email",
+            "password_reset_user_id",
+            "password_reset_expires_at",
+        }
         data = {key: session[key] for key in allowed_keys if key in session}
         user_id = None
         username = data.get("user")
@@ -330,6 +338,9 @@ def create_app(config_overrides=None):
             '<link rel="stylesheet" href="'
             + url_for("static", filename="css/global-loading.css")
             + '">'
+            '<link rel="stylesheet" href="'
+            + url_for("static", filename="css/password-toggle.css")
+            + '">'
             '<div id="global-loading" class="global-loading" role="status" '
             'aria-live="polite" aria-atomic="true" hidden>'
             '<div class="global-loading__card">'
@@ -341,6 +352,9 @@ def create_app(config_overrides=None):
             'aria-live="polite" hidden>You are offline. Check your internet connection.</div>'
             '<script defer src="'
             + url_for("static", filename="js/global-loading.js")
+            + '"></script>'
+            '<script defer src="'
+            + url_for("static", filename="js/password-toggle.js")
             + '"></script>'
         )
         response.set_data(html[:body_end] + loading_assets + html[body_end:])

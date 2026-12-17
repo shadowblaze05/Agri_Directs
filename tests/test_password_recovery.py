@@ -75,10 +75,86 @@ def make_auth_probe_app(database_uri):
     return application
 
 
+def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
+    application = make_password_recovery_app(
+        f"sqlite:///{(tmp_path / 'login-history.sqlite').as_posix()}"
+    )
+    with application.app_context():
+        db.session.execute(
+            text("UPDATE users SET password=:password WHERE id=1"),
+            {"password": generate_password_hash("FarmerName7")},
+        )
+        db.session.commit()
+
+    with application.test_client() as client:
+        password_script = client.get("/static/js/password-toggle.js")
+        assert password_script.status_code == 200
+        assert b"Show password" in password_script.data
+        password_styles = client.get("/static/css/password-toggle.css")
+        assert password_styles.status_code == 200
+        assert b".password-toggle-button" in password_styles.data
+
+        login_page = client.get("/login")
+        login_html = login_page.data.decode()
+        assert "/static/js/password-toggle.js" in login_html
+        assert "/static/css/password-toggle.css" in login_html
+        nonce_match = re.search(
+            r'name="_login_nonce" value="([^"]*)"',
+            login_html,
+        )
+        assert nonce_match
+        login_nonce = nonce_match.group(1)
+
+        login_response = client.post(
+            "/login",
+            data={
+                "identifier": "farmer",
+                "password": "FarmerName7",
+                "_login_nonce": login_nonce,
+            },
+        )
+        assert login_response.status_code == 302
+        assert login_response.headers["Location"].endswith("/home")
+
+        back_response = client.get("/login")
+        assert back_response.status_code == 302
+        assert back_response.headers["Location"] == "/"
+
+        redo_response = client.post(
+            "/login",
+            data={
+                "identifier": "farmer",
+                "password": "FarmerName7",
+                "_login_nonce": login_nonce,
+            },
+        )
+        assert redo_response.status_code == 302
+        assert redo_response.headers["Location"] == "/"
+
+        with client.session_transaction() as user_session:
+            assert user_session["user"] == "farmer"
+
+        logout_response = client.get("/logout")
+        assert logout_response.status_code == 302
+        assert logout_response.headers["Location"] == "/"
+
+        replay_response = client.post(
+            "/login",
+            data={
+                "identifier": "farmer",
+                "password": "FarmerName7",
+                "_login_nonce": login_nonce,
+            },
+        )
+        assert replay_response.status_code == 302
+        assert replay_response.headers["Location"].endswith("/login")
+
+
 def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_path, monkeypatch):
     application = make_password_recovery_app(
         f"sqlite:///{(tmp_path / 'password-recovery.sqlite').as_posix()}"
     )
+    headers = {"X-Agri-Tab-ID": "agri-tab-password-recovery"}
 
     with application.test_client() as client, application.app_context():
         outbox = []
@@ -86,6 +162,7 @@ def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_pat
         monkeypatch.setattr(auth_routes.secrets, "randbelow", lambda _upper_bound: 12345)
         response = client.post(
             "/forgot-password",
+            headers=headers,
             data={"email": "farmer@example.test"},
             follow_redirects=False,
         )
@@ -100,7 +177,11 @@ def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_pat
         code = code_match.group(1)
         assert code == "012345"
 
-        response = client.post("/verify-reset-code", data={"code": "000000"})
+        response = client.post(
+            "/verify-reset-code",
+            headers=headers,
+            data={"code": "000000"},
+        )
         assert response.status_code == 200
         with application.app_context():
             attempts = db.session.execute(
@@ -123,12 +204,17 @@ def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_pat
             expires_at = datetime.strptime(reset_row.expires_at, "%Y-%m-%d %H:%M:%S")
             assert expires_at.replace(tzinfo=timezone.utc) >= datetime.now(timezone.utc)
 
-        response = client.post("/verify-reset-code", data={"code": code})
+        response = client.post(
+            "/verify-reset-code",
+            headers=headers,
+            data={"code": code},
+        )
         assert response.status_code == 302, response.data.decode()
         assert response.headers["Location"].endswith("/reset-password")
 
         response = client.post(
             "/reset-password",
+            headers=headers,
             data={"password": "Farmer1", "confirm_password": "Farmer1"},
         )
         assert response.status_code == 200
@@ -138,6 +224,7 @@ def test_password_recovery_uses_emailed_code_and_changes_password_in_app(tmp_pat
 
         response = client.post(
             "/reset-password",
+            headers=headers,
             data={
                 "password": "FarmerName7",
                 "confirm_password": "FarmerName7",

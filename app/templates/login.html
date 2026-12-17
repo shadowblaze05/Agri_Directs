@@ -126,6 +126,7 @@
             {% endwith %}
 
             <form method="POST">
+                <input type="hidden" name="_login_nonce" value="{{ session.get('_login_nonce', '') }}">
                 <div class="mb-3">
                     <label class="form-label"><i class="fas fa-user"></i> Username or Email</label>
                     <input type="text" name="identifier" class="form-control" placeholder="Enter your username or email" required autofocus autocomplete="username">
