@@ -120,7 +120,9 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
 
         back_response = client.get("/login", headers=headers)
         assert back_response.status_code == 302
-        assert back_response.headers["Location"] == "/"
+        assert back_response.headers["Location"].endswith("/login")
+        with client.session_transaction() as user_session:
+            assert "user" not in user_session
 
         redo_response = client.post(
             "/login",
@@ -132,10 +134,10 @@ def test_login_back_forward_history_cannot_reauthenticate(tmp_path):
             },
         )
         assert redo_response.status_code == 302
-        assert redo_response.headers["Location"] == "/"
+        assert redo_response.headers["Location"].endswith("/login")
 
         with client.session_transaction() as user_session:
-            assert user_session["user"] == "farmer"
+            assert "user" not in user_session
 
         logout_response = client.get("/logout", headers=headers)
         assert logout_response.status_code == 302

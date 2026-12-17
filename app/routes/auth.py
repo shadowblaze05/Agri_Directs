@@ -69,10 +69,12 @@ def _ensure_password_reset_table():
 @limiter.limit("20 per hour", methods=["POST"])
 def login():
 
-    # The browser can replay a cached login POST when Back/Forward is used.
-    # Once authenticated, do not process that POST or return to the login form.
+    # Treat navigation to the login endpoint as a logout. Back/Forward replay
+    # must never silently restore an authenticated session.
     if session.get("user"):
-        return redirect(url_for("home"))
+        session.clear()
+        flash("You have been logged out. Please log in again.", "warning")
+        return redirect(url_for("login"))
 
     if request.method == "POST":
         submitted_nonce = (request.form.get("_login_nonce") or "").strip()
