@@ -58,12 +58,25 @@ def save_sanitized_public_image(uploaded_file, destination, expected_format, max
 
 def save_video_upload(uploaded_file, destination, extension, maximum_size):
 	"""Allow only recognized MP4-family or WebM container signatures."""
-	contents = _read_bounded(uploaded_file, maximum_size)
+	stream = uploaded_file.stream
+	stream.seek(0)
+	header = stream.read(12)
 	if extension == "webm":
-		valid_content = contents.startswith(b"\x1a\x45\xdf\xa3")
+		valid_content = header.startswith(b"\x1a\x45\xdf\xa3")
 	else:
-		valid_content = len(contents) >= 12 and contents[4:8] == b"ftyp"
+		valid_content = len(header) >= 12 and header[4:8] == b"ftyp"
 	if not valid_content:
 		raise ValueError("The video content does not match its file extension.")
+
+	stream.seek(0, os.SEEK_END)
+	size = stream.tell()
+	stream.seek(0)
+	if size <= 0 or size > maximum_size:
+		raise ValueError("The uploaded file is empty or exceeds the allowed size.")
+
 	with open(destination, "wb") as output:
-		output.write(contents)
+		while True:
+			chunk = stream.read(1024 * 1024)
+			if not chunk:
+				break
+			output.write(chunk)

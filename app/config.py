@@ -138,8 +138,12 @@ class Config:
     MAX_PROFILE_PHOTO_SIZE_BYTES = 5 * 1024 * 1024
     MAX_CHAT_ATTACHMENT_SIZE_BYTES = 50 * 1024 * 1024
     MAX_PROFILE_REPORT_EVIDENCE_SIZE_BYTES = 10 * 1024 * 1024
-    MAX_KNOWLEDGE_MEDIA_SIZE_BYTES = 50 * 1024 * 1024
-    MAX_CONTENT_LENGTH = 60 * 1024 * 1024
+    MAX_KNOWLEDGE_MEDIA_SIZE_BYTES = int(
+        os.environ.get("MAX_KNOWLEDGE_MEDIA_SIZE_MB", "500")
+    ) * 1024 * 1024
+    MAX_CONTENT_LENGTH = int(
+        os.environ.get("MAX_REQUEST_SIZE_MB", "510")
+    ) * 1024 * 1024
 
     MAIL_SERVER = os.environ.get("MAIL_SERVER", "localhost")
     MAIL_PORT = int(os.environ.get("MAIL_PORT", "587"))
