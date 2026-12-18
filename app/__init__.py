@@ -298,6 +298,13 @@ def create_app(config_overrides=None):
             return jsonify({
                 "error": "The uploaded photo or scan frame exceeds the allowed size."
             }), 413
+        if request.endpoint in {
+            "create_knowledge_post",
+            "edit_knowledge_post",
+        }:
+            return jsonify({
+                "error": "The video upload exceeds the 500 MB limit or the server request limit."
+            }), 413
         return error
 
     @app.after_request

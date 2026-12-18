@@ -35,6 +35,8 @@
         .hub-search .form-control:focus, .hub-search .form-select:focus { border-color: #7da45f; box-shadow: 0 0 0 .2rem rgba(45,80,22,.12); }
         .hub-post { overflow: hidden; transition: transform .18s, box-shadow .18s; }
         .hub-post:hover { transform: translateY(-3px); box-shadow: 0 12px 26px rgba(34,54,25,.10); }
+        .hub-post-link { color: inherit; text-decoration: none; }
+        .hub-post-link:hover, .hub-post-link:focus { color: inherit; text-decoration: none; }
         .hub-post-image { display: block; width: 100%; height: 220px; object-fit: contain; background: var(--hub-pale); }
         .hub-post-body { padding: 20px; }
         .hub-tag { display: inline-flex; align-items: center; gap: .4rem; border-radius: 999px; padding: .35rem .65rem; color: var(--hub-green); background: var(--hub-pale); font-size: .76rem; font-weight: 700; }
@@ -129,18 +131,19 @@
                 {% for post in posts %}
                 <div class="{{ 'col-12 col-md-6 col-xl-4' if request.args.get('view') == 'articles' else 'col-12' }}">
                     <article class="hub-post h-100">
-                        {% if post['image'] %}<img src="{{ post['image'] }}" class="hub-post-image" alt="{{ post['title'] }}" loading="lazy">{% endif %}
+                        {% if post['image'] %}<a class="hub-post-link" href="{{ url_for('knowledge_post', post_id=post['post_id']) }}" aria-label="Open {{ post['title'] }}"><img src="{{ post['image'] }}" class="hub-post-image" alt="{{ post['title'] }}" loading="lazy"></a>{% endif %}
                         <div class="hub-post-body">
                             <div class="d-flex flex-wrap gap-2 align-items-center mb-3">
                                 <span class="hub-tag"><i class="fas fa-seedling"></i>{{ post['category_name'] or 'General' }}</span>
                                 {% if post['is_pinned'] %}<span class="hub-tag hub-pinned"><i class="fas fa-thumbtack"></i>Pinned</span>{% endif %}
                                 {% if request.args.get('view') != 'articles' %}<span class="hub-tag"><i class="fas fa-bullhorn"></i>Update</span>{% endif %}
                             </div>
-                            <h3 class="hub-post-title h5 mb-2">{{ post['title'] }}</h3>
-                            <p class="hub-post-excerpt mb-3">{{ post['content'][:220] }}{% if post['content']|length > 220 %}...{% endif %}</p>
+                            <a class="hub-post-link" href="{{ url_for('knowledge_post', post_id=post['post_id']) }}" aria-label="Open {{ post['title'] }}">
+                                <h3 class="hub-post-title h5 mb-2">{{ post['title'] }}</h3>
+                                <p class="hub-post-excerpt mb-3">{{ post['content'][:220] }}{% if post['content']|length > 220 %}...{% endif %}</p>
+                            </a>
                             <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
                                 <span class="hub-meta"><i class="far fa-calendar me-1"></i>{{ post['created_at']|datetime_format }}{% if post['author'] %}<span class="mx-1">·</span><i class="far fa-user me-1"></i>{{ post['author'] }}{% endif %}</span>
-                                <a href="{{ url_for('knowledge_post', post_id=post['post_id']) }}" class="btn btn-outline-success btn-sm hub-read-link">{{ 'Read article' if request.args.get('view') == 'articles' else 'Open update' }} <i class="fas fa-arrow-right ms-1"></i></a>
                             </div>
                             <div class="hub-meta mt-3 pt-3 border-top"><i class="far fa-heart me-1"></i>{{ post['like_count'] }} likes <span class="mx-2">·</span><i class="far fa-comment me-1"></i>{{ post['comment_count'] }} comments{% if request.args.get('view') == 'articles' %}<span class="mx-2">·</span><i class="far fa-eye me-1"></i>{{ post['views'] }} views{% endif %}</div>
                         </div>

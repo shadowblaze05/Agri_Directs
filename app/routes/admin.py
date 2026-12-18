@@ -1090,6 +1090,10 @@ def create_knowledge_post():
         except ValueError as error:
             flash(str(error), "danger")
             return render_template("create_post.html", categories=categories), 400
+        except OSError as error:
+            current_app.logger.exception("Unable to save Knowledge Hub media")
+            flash("The server could not store the uploaded media. Check available storage and try a smaller or optimized video.", "danger")
+            return render_template("create_post.html", categories=categories), 500
 
         conn = get_db()
         cur = conn.cursor()
@@ -1154,6 +1158,10 @@ def edit_knowledge_post(post_id):
         except ValueError as error:
             flash(str(error), "danger")
             return render_template("edit_post.html", post=post, categories=categories), 400
+        except OSError as error:
+            current_app.logger.exception("Unable to save Knowledge Hub media")
+            flash("The server could not store the uploaded media. Check available storage and try a smaller or optimized video.", "danger")
+            return render_template("edit_post.html", post=post, categories=categories), 500
 
         conn = get_db()
         cur = conn.cursor()
@@ -2958,6 +2966,7 @@ def page_not_found(e):
     return render_template('404.html'), 404
 
 def internal_error(e):
+    current_app.logger.exception("Unhandled server error")
     return render_template('500.html'), 500
 
 def register(application):

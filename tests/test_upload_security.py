@@ -1,5 +1,6 @@
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 from datetime import datetime, timezone
 
@@ -65,6 +66,24 @@ def test_video_signature_and_size_are_validated(tmp_path):
     )
     with pytest.raises(ValueError, match="exceeds the allowed size"):
         save_video_upload(oversized, tmp_path / "large.mp4", "mp4", 4)
+
+
+def test_video_upload_reports_insufficient_storage(monkeypatch, tmp_path):
+    import app.services.upload_service as upload_service
+
+    monkeypatch.setattr(
+        upload_service.shutil,
+        "disk_usage",
+        lambda _path: SimpleNamespace(total=1024, used=0, free=1024),
+    )
+    uploaded = FileStorage(
+        stream=BytesIO(b"\x00\x00\x00\x18ftypmp42video-data"),
+        filename="clip.mp4",
+        content_type="video/mp4",
+    )
+
+    with pytest.raises(ValueError, match="storage is full"):
+        save_video_upload(uploaded, tmp_path / "clip.mp4", "mp4", 1024 * 1024)
 
 
 def test_csv_upload_uses_temporary_server_filename_and_cleans_file(monkeypatch, tmp_path):

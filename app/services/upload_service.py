@@ -1,5 +1,6 @@
 from io import BytesIO
 import os
+import shutil
 
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
@@ -74,9 +75,27 @@ def save_video_upload(uploaded_file, destination, extension, maximum_size):
 	if size <= 0 or size > maximum_size:
 		raise ValueError("The uploaded file is empty or exceeds the allowed size.")
 
-	with open(destination, "wb") as output:
-		while True:
-			chunk = stream.read(1024 * 1024)
-			if not chunk:
-				break
-			output.write(chunk)
+	destination_dir = os.path.dirname(destination)
+	os.makedirs(destination_dir, exist_ok=True)
+	free_bytes = shutil.disk_usage(destination_dir).free
+	reserved_bytes = 50 * 1024 * 1024
+	if size + reserved_bytes > free_bytes:
+		raise ValueError(
+			"The server storage is full or lacks enough free space for this video."
+		)
+
+	temp_destination = f"{destination}.uploading"
+	try:
+		with open(temp_destination, "wb") as output:
+			while True:
+				chunk = stream.read(1024 * 1024)
+				if not chunk:
+					break
+				output.write(chunk)
+		os.replace(temp_destination, destination)
+	except Exception:
+		try:
+			os.remove(temp_destination)
+		except FileNotFoundError:
+			pass
+		raise
